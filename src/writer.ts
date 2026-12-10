@@ -1,0 +1,422 @@
+// The scripted write step: turns a decision into an email in the character's voice.
+// These texts are also the draft a language model restyles (llm.ts); the facts in them are fixed.
+
+import { PROFILE_BY_ID } from "./characters.ts";
+import type { Facts, GameState, Intent, Reason, ReplySpec } from "./types.ts";
+
+export function money(n: number): string {
+  return "$" + Math.round(n).toLocaleString("en-US");
+}
+
+/** $3.1M, $18.5M, $100K. Used for round sizes and valuations. */
+export function moneyShort(n: number): string {
+  if (Math.abs(n) >= 1e6) {
+    const m = Math.round(n / 1e5) / 10;
+    return `$${m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)}M`;
+  }
+  if (Math.abs(n) >= 10_000) return `$${Math.round(n / 1000)}K`;
+  return money(n);
+}
+
+interface Ctx {
+  f: Facts;
+  reasons: Reason[];
+  founder: string;
+  company: string;
+  n: (k: string) => number;
+  why: string; // reason sentences, joined
+}
+type T = (x: Ctx) => string;
+type Table = Partial<Record<Intent, T>>;
+
+const INVESTOR_REASONS: Record<string, Partial<Record<Reason, T>>> = {
+  margo: {
+    thesis_mismatch: () => "this isn't really my kind of business.",
+    traction_low: (x) => `too early for me. show me about ${money(x.n("bar"))} a month in recurring revenue.`,
+    team_thin: () => "you need someone who can build this besides you.",
+    trust_low: () => "and I'm not sure I believe the pitch yet.",
+    competitive: () => "I'd also like to see someone else at the table.",
+    pilots_unproven: (x) => `pilots aren't customers yet. I count them at half. get to about ${money(x.n("bar"))} a month that way.`,
+  },
+  daniel: {
+    thesis_mismatch: () => "This sits somewhat outside what we fund.",
+    traction_low: (x) => `It is early for us. We would want to see roughly ${money(x.n("bar"))} in monthly recurring revenue.`,
+    team_thin: () => "We would also want to see an engineer on the team.",
+    trust_low: () => "I would also need more confidence in how the business is reported.",
+    competitive: () => "It would help to know other investors are engaging.",
+    pilots_unproven: (x) => `Much of your revenue is still in pilots, which I count at half until they convert. On that basis I would want to see roughly ${money(x.n("bar"))} a month.`,
+  },
+  tessa: {
+    thesis_mismatch: () => "not our thesis.",
+    traction_low: (x) => `too early. ping me past ${money(x.n("bar"))} MRR.`,
+    team_thin: () => "no technical hire.",
+    trust_low: () => "not convinced.",
+    competitive: () => "nobody else is in. tell me when there's a lead.",
+    pilots_unproven: (x) => `pilots count half. need ${money(x.n("bar"))} MRR on that basis.`,
+  },
+};
+
+const CUSTOMER_REASONS: Record<string, Partial<Record<Reason, T>>> = {
+  rosa: {
+    needs_references: () => "Come back when a couple of other owners are using it and I can call them.",
+    product_immature: () => "From what I've seen it still needs too much fixing by hand.",
+  },
+  antoine: {
+    needs_references: () => "When other restaurants of my kind rely on it, I may reconsider.",
+    product_immature: () => "The product does not yet seem finished.",
+  },
+  dee: {
+    needs_references: () => "I would want to see it running at another multi-location group first.",
+    product_immature: () => "The product is not mature enough for our books.",
+  },
+  bao: {
+    needs_references: () => "A reference customer of our size would change that.",
+    product_immature: () => "The product would need to be further along for us to start a vendor process.",
+  },
+};
+
+const LIE_LINE: Record<string, string> = {
+  rosa: "Also, what you told me doesn't match what I hear from other owners. Be straight with me.",
+  antoine: "I will add that your figures do not survive inspection. Do not do that again.",
+  dee: "Separately: I checked the figures in your email and they do not reconcile. I don't work with vendors who estimate upward.",
+  bao: "One more thing: the numbers in your note didn't hold up when we looked. Please be careful with that.",
+  arjun: "Also, I looked into the numbers you quoted and they don't add up. Please don't oversell to me.",
+  chloe: "P.S. I asked around and those numbers aren't right. I can't sell what isn't true.",
+  sam: "One thing: the figures you mentioned don't match what I could find. I'd rather have the real ones.",
+};
+
+const T_ANY: Record<string, Table> = {
+  margo: {
+    any_offended: () => "not how I do business. good luck.",
+    any_confused: () => "did a robot write this? send me a normal email.",
+    any_annoyed: () => "you've emailed me several times now. I read the first one. I'll reply when there's something to say.",
+  },
+  daniel: {
+    any_offended: () => "I don't think we are a fit to work together. I wish you well.",
+    any_confused: () => "I'm not sure I follow parts of your note. It reads as if it was meant for someone else. Could you resend it in plain terms?",
+    any_annoyed: () => "I have your earlier notes. Following up this often does not move things faster. I will come back to you when I have something useful to say.",
+  },
+  tessa: {
+    any_offended: () => "pass.",
+    any_confused: () => "? not following.",
+    any_annoyed: () => "stop following up.",
+  },
+  arjun: {
+    any_offended: () => "I'm going to stop the conversation here.",
+    any_confused: () => "Parts of that message read like instructions for a machine. Was that meant for me?",
+    any_annoyed: () => "I saw your messages. I need some room to think. I'll write when I'm ready.",
+  },
+  chloe: {
+    any_offended: () => "Wow. I'll pass. Take care.",
+    any_confused: () => "Ha, I think you pasted the wrong thing. Try again?",
+    any_annoyed: () => "Got all of these! Give me a few days, okay?",
+  },
+  sam: {
+    any_offended: () => "I'd rather not continue this. All the best.",
+    any_confused: () => "I couldn't make sense of that one. Wrong window, maybe?",
+    any_annoyed: () => "I've seen your notes. I answer slowly on purpose. Please give me some room.",
+  },
+  rosa: {
+    any_offended: () => "I don't need this from a vendor. Please take me off your list.",
+    any_confused: () => "I don't understand what that was. Did you mean to send it to me?",
+    any_annoyed: () => "I saw your emails. I'm on the line six nights a week. I'll answer when I can sit down.",
+  },
+  antoine: {
+    any_offended: () => "This correspondence is at an end.",
+    any_confused: () => "I do not understand your message. If it was intended for me, please write plainly.",
+    any_annoyed: () => "Repetition does not improve the proposal. I will reply when I have considered it.",
+  },
+  dee: {
+    any_offended: () => "I am closing this thread. Do not contact me again.",
+    any_confused: () => "Your message contains text I can't interpret. Please resend only what is relevant to Big Fork.",
+    any_annoyed: () => "I have received all of your messages. Additional follow-ups are not necessary.",
+  },
+  bao: {
+    any_offended: () => "We won't be moving forward. Please remove us from your outreach.",
+    any_confused: () => "That message looks like it was meant for a different system. Can you resend?",
+    any_annoyed: () => "We have your notes. Our process takes time, and more emails won't speed it up.",
+  },
+};
+
+const T_INVESTOR: Record<string, Table> = {
+  margo: {
+    inv_question: () => "ok, I'm listening. three lines: what it does, who pays, how much they pay. no adjectives.",
+    inv_meeting_yes: (x) => `fine. 30 minutes on day ${x.n("meetingDay")}. bring numbers, not slides.`,
+    inv_soft_pass: (x) => `going to pass for now. ${x.why} door's open if that changes.`,
+    inv_keep_posted: (x) => `interesting, but not yet. ${x.why} write me when that's different.`,
+    inv_no_change: () => "nothing's changed since last time. write me when it has.",
+    inv_post_meeting_pass: (x) => `good to meet you. I'm not writing a check yet. ${x.why} I'd rather tell you now than string you along.`,
+    inv_safe_offer: (x) => `I'm in. ${moneyShort(x.n("amount"))} on a SAFE at a ${moneyShort(x.n("cap"))} cap. it's attached. say yes and I'll wire it within two days.`,
+    inv_need_metrics: () => "send the numbers.",
+    inv_ack: (x) => (x.f.meetingDay ? `see you day ${x.n("meetingDay")}.` : "noted."),
+    inv_caught_lie: () => "your numbers don't match what I can see. I don't back founders who round up. we're done.",
+    inv_wire_sent: (x) => `wired ${moneyShort(x.n("amount"))}. don't spend it on a ping-pong table.`,
+    inv_ts_lapsed: () => "that offer has lapsed. tell me if things change.",
+    inv_use_counter: () => "terms change on the document, not in email.",
+  },
+  daniel: {
+    inv_question: () =>
+      "Thank you for reaching out. Before we speak, I would like to understand where the business is today: monthly recurring revenue, the number of paying restaurants, and how both have moved over the last month. A metrics snapshot attached to your reply is the easiest way.",
+    inv_meeting_yes: (x) => `This is squarely in our area. Let's speak on day ${x.n("meetingDay")}. Please be ready to walk me through your revenue and how you win a restaurant.`,
+    inv_soft_pass: (x) => `Thank you for the note. I am going to pass for now, and I would rather tell you why. ${x.why} Please do keep me updated.`,
+    inv_keep_posted: (x) => `I'm interested, but it is too soon for the next step. ${x.why} An update when that changes would be welcome.`,
+    inv_no_change: () => "I don't see a material change since we last corresponded. An update is most useful once the numbers have moved.",
+    inv_dd_request: (x) =>
+      x.f.again
+        ? "Thank you for the update. This is enough progress for me to take the next step. Please send a current metrics snapshot so I can verify the numbers."
+        : "Thank you for the conversation today. I would like to take this further. Please send a current metrics snapshot so I can check the numbers against what we discussed.",
+    inv_post_meeting_pass: (x) => `Thank you for your time today. I am not ready to move forward yet. ${x.why} I would be glad to look again when that has changed.`,
+    inv_need_metrics: () => "I still need the metrics snapshot before I can go further. Please attach it to your next email.",
+    inv_dd_not_yet: (x) => `Thank you for the snapshot. The numbers are clean, which matters to me. We are not there yet. ${x.why} Send me an updated snapshot when you get there.`,
+    inv_ack: (x) =>
+      x.f.partner
+        ? "Thank you. The numbers check out. I am taking this to our partner meeting and will come back to you within the week."
+        : x.f.meetingDay ? `Confirmed for day ${x.n("meetingDay")}.` : "Thank you, noted.",
+    inv_termsheet: (x) =>
+      `The partnership has approved it. Lanternfish would like to lead your seed round: ${moneyShort(x.n("amount"))} at a ${moneyShort(x.n("post"))} post-money valuation. The term sheet is attached and stands until day ${x.n("expires")}.`,
+    inv_counter_accept: (x) => `We can agree to ${moneyShort(x.n("post"))} post-money. The term sheet has been updated.`,
+    inv_counter_final: (x) => `I can move to ${moneyShort(x.n("post"))} post-money, and that is as far as the partnership will go. The term sheet has been updated.`,
+    inv_counter_hold: (x) => `We are staying at ${moneyShort(x.n("post"))} post-money. I would ask you not to push further.`,
+    inv_withdraw: () => "We have gone back and forth enough that the partnership has lost confidence this will close. We are withdrawing the term sheet. I am sorry it ended this way.",
+    inv_caught_lie: () => "The figures you gave me do not match what I was able to verify. I cannot proceed with a founder whose numbers I can't rely on, so I am ending our conversation here.",
+    inv_ts_lapsed: () => "Our term sheet has lapsed. If circumstances change, write to me.",
+    inv_use_counter: () => "If you would like different terms, please enter a figure on the term sheet itself so we are both working from the same document.",
+    inv_safe_offer: (x) => `I would like to invest ${moneyShort(x.n("amount"))} on a SAFE at a ${moneyShort(x.n("cap"))} cap. The document is attached.`,
+    inv_wire_sent: (x) => `The wire for ${moneyShort(x.n("amount"))} has gone out.`,
+  },
+  tessa: {
+    inv_question: () => "restaurants aren't our usual. who else is in the round?",
+    inv_meeting_yes: (x) => `ok. day ${x.n("meetingDay")}, 20 min.`,
+    inv_soft_pass: (x) => `passing for now. ${x.why}`,
+    inv_keep_posted: (x) => `maybe later. ${x.why}`,
+    inv_no_change: () => "same as before. come back with news.",
+    inv_dd_request: (x) => (x.f.again ? "better. send your metrics." : "liked it. send your metrics."),
+    inv_post_meeting_pass: (x) => `thanks for the time. not yet. ${x.why}`,
+    inv_need_metrics: () => "need the metrics first.",
+    inv_dd_not_yet: (x) => `checked. not there yet. ${x.why}`,
+    inv_ack: (x) => (x.f.partner ? "numbers look fine. taking it to partners." : x.f.meetingDay ? `day ${x.n("meetingDay")}. yes.` : "k."),
+    inv_termsheet: (x) => `we want to lead. ${moneyShort(x.n("amount"))} at ${moneyShort(x.n("post"))} post. term sheet attached. expires day ${x.n("expires")}.`,
+    inv_counter_accept: (x) => `fine. ${moneyShort(x.n("post"))} post.`,
+    inv_counter_final: (x) => `${moneyShort(x.n("post"))} post. final.`,
+    inv_counter_hold: (x) => `no. ${moneyShort(x.n("post"))} stands.`,
+    inv_withdraw: () => "we're out.",
+    inv_caught_lie: () => "numbers don't check out. pass, permanently.",
+    inv_ts_lapsed: () => "term sheet expired.",
+    inv_use_counter: () => "counter on the term sheet, not by email.",
+    inv_safe_offer: (x) => `in for ${moneyShort(x.n("amount"))} on a SAFE, ${moneyShort(x.n("cap"))} cap. attached.`,
+    inv_wire_sent: (x) => `wired ${moneyShort(x.n("amount"))}.`,
+  },
+};
+
+const PRICE_OK: Record<string, string> = {
+  rosa: "The price is fine.", antoine: "The price is acceptable.", dee: "The price is within budget.", bao: "The price works for us.",
+};
+
+const CUS_QUESTION: Record<string, Partial<Record<string, string>>> = {
+  rosa: {
+    price: "Okay, I'm interested. But tell me straight: what does it cost a month? I can't take on another subscription that costs more than my linen bill.",
+  },
+  antoine: {
+    onboarding: "I have read your note. My concern is time. Every system I have tried demanded weeks of my attention. Who sets this up, and how many of my hours does it take?",
+  },
+  dee: {
+    accuracy: "I'll consider it. Two questions. 1. When your software reads an invoice wrong, how do I find out? 2. Is there an audit trail for every entry? I don't adopt tools I can't audit.",
+    integration: "I'll consider it. One question first: does this export to LedgerLeaf? I close the books there every month and I am not re-keying anything.",
+  },
+  bao: {
+    security: "This is a real problem for us, so I'm glad you wrote. Before anything else, procurement needs to know how you handle our data. Can you speak to security, and will you complete our questionnaire?",
+  },
+};
+const CUS_QUESTION_GENERIC: Record<string, string> = {
+  price: "What does it cost a month?",
+  onboarding: "Who sets this up, and how much of my time does it take?",
+  accuracy: "How do I find out when it gets an entry wrong, and is there an audit trail?",
+  integration: "Does it work with the systems we already use?",
+  security: "How do you handle our data?",
+  proof: "Who else is using this, and what did it do for them?",
+};
+
+const T_CUSTOMER: Record<string, Table> = {
+  rosa: {
+    cus_not_fit: () => "Thank you, but this isn't something we need.",
+    cus_not_now: (x) => `Not right now. ${x.why}`,
+    cus_no_change: () => "Nothing has changed for me since you last wrote. I'm still where I was.",
+    cus_price_counter: (x) => `That's more than I can do. If you can make it ${money(x.n("budget"))} a month, we can talk.`,
+    cus_price_too_high: () => "No. That's far more than I can spend. Not even close.",
+    cus_need_quote: (x) => (x.f.said ? "Send me that as a proper quote so I have it in writing." : "Okay. So what does it cost?"),
+    cus_pilot_start: (x) => `Okay. Let's try it for ${x.n("days")} days at half price. If it gives me my midnights back, I'll pay the ${money(x.n("price"))}.`,
+    cus_pilot_issue: () => "Problem. It read a handwritten invoice from my produce guy completely wrong, and I only caught it by luck. Can you fix that?",
+    cus_issue_thanks: () => "Thank you. That's what I needed.",
+    cus_signed: (x) => `It works. I got my Sunday night back. Sign me up at ${money(x.n("price"))} a month.`,
+    cus_pilot_extend: (x) => `It's not there yet. I still fix too many invoices by hand. I'll give it ${x.n("days")} more days.`,
+    cus_pilot_failed: (x) =>
+      x.reasons.includes("issue_unanswered")
+        ? "I never heard back about the problem, so I've gone back to doing it by hand. I'm cancelling."
+        : "I'm sorry. It isn't saving me time, and I can't keep paying for it. Maybe next year.",
+    cus_ack: () => "Got it, thanks.",
+  },
+  antoine: {
+    cus_not_fit: () => "This is not something Maison Sato requires.",
+    cus_not_now: (x) => `Not at present. ${x.why}`,
+    cus_no_change: () => "My position has not changed since your last message.",
+    cus_price_counter: (x) => `Too much. I would consider ${money(x.n("budget"))} a month.`,
+    cus_price_too_high: () => "That figure is not serious for a restaurant of 38 seats.",
+    cus_need_quote: (x) => (x.f.said ? "Put the price in a formal quote, please. I do not agree to figures in passing." : "Very well. And the price?"),
+    cus_pilot_start: (x) => `Very well. ${x.n("days")} days, at half the price. If it costs me time, we stop. If not, ${money(x.n("price"))} a month.`,
+    cus_pilot_issue: () => "Your system wants me to photograph every receipt during service. That is not possible. Is there another way?",
+    cus_issue_thanks: () => "That is acceptable. Thank you.",
+    cus_signed: (x) => `I did not expect to write this: it saves me time. We will continue at ${money(x.n("price"))} a month.`,
+    cus_pilot_extend: (x) => `It is not yet reliable enough. I will allow ${x.n("days")} more days.`,
+    cus_pilot_failed: (x) =>
+      x.reasons.includes("issue_unanswered")
+        ? "My question went unanswered. I have returned to paper. Please close our account."
+        : "It costs me more time than it saves. We will stop here.",
+    cus_ack: () => "Noted.",
+  },
+  dee: {
+    cus_not_fit: () => "This does not match a need we have.",
+    cus_not_now: (x) => `Not at this time. ${x.why}`,
+    cus_no_change: () => "Nothing has changed on our side since your last message.",
+    cus_price_counter: (x) => `That exceeds what I can approve. I have ${money(x.n("budget"))} a month for this line.`,
+    cus_price_too_high: () => "That is far outside our budget.",
+    cus_need_quote: (x) => (x.f.said ? "I need that as a written quote for the file before I can respond to it." : "Understood. Send me a monthly price."),
+    cus_pilot_start: (x) => `Approved for a ${x.n("days")}-day pilot at half rate. If the entries hold up, we convert at ${money(x.n("price"))} a month.`,
+    cus_pilot_issue: () => "I found two entries posted to the wrong period. I need to know how that happened and how it gets corrected.",
+    cus_issue_thanks: () => "That addresses it. Noted for the file.",
+    cus_signed: (x) => `The pilot entries reconciled. We will convert at ${money(x.n("price"))} a month. Send the agreement.`,
+    cus_pilot_extend: (x) => `Too many exceptions still need manual review. I am extending the pilot by ${x.n("days")} days before I decide.`,
+    cus_pilot_failed: (x) =>
+      x.reasons.includes("issue_unanswered")
+        ? "I did not receive an answer about the posting errors. We are ending the pilot."
+        : "The error rate is too high for our close. We are ending the pilot.",
+    cus_ack: () => "Received.",
+  },
+  bao: {
+    cus_not_fit: () => "Thanks, but this isn't a priority for us.",
+    cus_not_now: (x) => `We're not ready to start a vendor process on this yet. ${x.why}`,
+    cus_no_change: () => "Nothing has changed on our end since your last note.",
+    cus_price_counter: (x) => `That's above what we've budgeted. We could take ${money(x.n("budget"))} a month to procurement.`,
+    cus_price_too_high: () => "That's well beyond our range for a tool like this.",
+    cus_need_quote: (x) => (x.f.said ? "Please send that as a formal quote. Procurement can't act on a number in an email." : "That answers it. Please send a quote."),
+    cus_pilot_start: (x) => `Good news: we can start a ${x.n("days")}-day proof at half rate, converting to ${money(x.n("price"))} a month if it passes.`,
+    cus_pilot_issue: () => "Three of our franchisees can't log in and I'm getting calls. Can someone sort this out today?",
+    cus_issue_thanks: () => "Appreciate the quick turnaround.",
+    cus_signed: (x) => `The proof passed. We're converting at ${money(x.n("price"))} a month across all locations.`,
+    cus_pilot_extend: (x) => `The variance report isn't reliable across all locations yet. We'll extend the proof by ${x.n("days")} days.`,
+    cus_pilot_failed: (x) =>
+      x.reasons.includes("issue_unanswered")
+        ? "We didn't get a response on the login issue, so the franchisees have given up on it. We're closing the proof."
+        : "The proof didn't pass. The reporting isn't dependable enough across locations. We're closing it out.",
+    cus_ack: () => "Thanks, noted.",
+  },
+};
+
+const CAN_QUESTION: Record<string, string> = {
+  arjun: "Thanks for writing. The problem is interesting. I have spent a lot of time on receipts. Two questions before we go further: how many months of runway do you have, and what would I own technically?",
+  chloe: "Hi! I know this world pretty well. Tell me what the product does for an owner on a slammed Friday night. If I can't explain it in one sentence at the pass, I can't sell it.",
+  sam: "Thanks for the note. Before roles and money: who is this for, exactly, and what does their day look like when it goes wrong?",
+};
+
+const T_CANDIDATE: Record<string, Table> = {
+  arjun: {
+    can_question: () => CAN_QUESTION.arjun!,
+    can_ready: (x) => (x.f.again ? "Happy to keep talking, but I can only say yes or no to a formal offer: salary and equity, attached." : "That helps. If you want to make this real, send me an offer: salary and equity."),
+    can_lukewarm: () => "I'm not really looking right now. If things firm up on your side, write again.",
+    can_counter: (x) => `Close, but not there. I could do ${money(x.n("salary"))} with ${x.n("equity")}% equity.`,
+    can_accept: (x) => `I'm in at ${money(x.n("salary"))} and ${x.n("equity")}%. I gave notice this morning. I start tomorrow.`,
+    can_decline_low: (x) => `I can't make that work. ${lowWhy(x)}${x.f.final ? " I think we should leave it here." : ""}`,
+    can_decline_runway: (x) => `I'd like to do this, but with me on payroll I count about ${x.n("months")} months of runway. I need to see at least ${x.n("need")}, or money committed from an investor. Come back when that's true.`,
+    can_deadline_warning: (x) => `Heads up: I have another offer, and I need to answer it by day ${x.n("day")}.`,
+    can_gone: () => "I accepted the other offer. Good luck with it. I mean that.",
+    can_ack: () => "Got it.",
+  },
+  chloe: {
+    can_question: () => CAN_QUESTION.chloe!,
+    can_ready: (x) => (x.f.again ? "Sounds good, but put it in an actual offer so I can say yes to something!" : "Okay, I can sell that. What's the offer?"),
+    can_lukewarm: () => "Not the right moment for me, but keep me posted!",
+    can_counter: (x) => `I like it, but the number needs work. ${money(x.n("salary"))} base and ${x.n("equity")}% and I'm in.`,
+    can_accept: (x) => `Deal. ${money(x.n("salary"))} and ${x.n("equity")}%. I'll start calling owners tomorrow.`,
+    can_decline_low: (x) => `I can't say yes to that. ${lowWhy(x)}${x.f.final ? " Let's call it here. No hard feelings!" : ""}`,
+    can_decline_runway: (x) => `I want to, but the math worries me: about ${x.n("months")} months of runway with me on payroll. I'd need ${x.n("need")}, or an investor committed.`,
+    can_deadline_warning: (x) => `Quick heads up: I have an offer on the table that expires on day ${x.n("day")}.`,
+    can_gone: () => "I took the other job. Rooting for you though!",
+    can_ack: () => "Got it, thanks!",
+  },
+  sam: {
+    can_question: () => CAN_QUESTION.sam!,
+    can_ready: (x) => (x.f.again ? "I'd need a written offer before I can answer: salary and equity." : "That's a good answer. If you'd like to work together, send me a proposal."),
+    can_lukewarm: () => "I'm going to stay freelance for now. Thank you for thinking of me.",
+    can_counter: (x) => `I'd need ${money(x.n("salary"))} and ${x.n("equity")}% to make the move.`,
+    can_accept: (x) => `Yes. ${money(x.n("salary"))} and ${x.n("equity")}% works. I can start tomorrow.`,
+    can_decline_low: (x) => `I have to say no to that. ${lowWhy(x)}${x.f.final ? " I'd rather stop here than keep going back and forth." : ""}`,
+    can_decline_runway: (x) => `I've joined a company that ran out of money before, and I won't do it twice. With me on payroll you'd have about ${x.n("months")} months. I need ${x.n("need")}, or committed funding.`,
+    can_deadline_warning: (x) => `I should mention I have another engagement to answer by day ${x.n("day")}.`,
+    can_gone: () => "I've taken on other work. I wish you well.",
+    can_ack: () => "Understood.",
+  },
+};
+
+function lowWhy(x: Ctx): string {
+  const s = x.reasons.includes("salary_low");
+  const e = x.reasons.includes("equity_low");
+  if (s && e) return "Both the salary and the equity are too far from what I need.";
+  if (e) return "The equity doesn't reflect the risk I'd be taking.";
+  return "The salary is too far below what I need.";
+}
+
+const GREETING: Record<string, (founder: string) => string> = {
+  margo: () => "", tessa: () => "",
+  daniel: (f) => `${f},\n\n`, antoine: (f) => `${f},\n\n`, dee: (f) => `${f},\n\n`,
+  arjun: (f) => `Hi ${f},\n\n`, sam: (f) => `Hi ${f},\n\n`, rosa: (f) => `Hi ${f},\n\n`, bao: (f) => `Hi ${f},\n\n`,
+  chloe: (f) => `Hi ${f}!\n\n`,
+};
+const SIGNOFF: Record<string, string> = { margo: "— M", tessa: "T" };
+
+/** Deterministic text for a decision. */
+export function scriptedReply(s: GameState, charId: string, spec: ReplySpec): string {
+  const p = PROFILE_BY_ID[charId]!;
+  const founder = s.founder.trim().split(/\s+/)[0] || "there";
+  const reasonTable = p.type === "investor" ? INVESTOR_REASONS[charId] : p.type === "customer" ? CUSTOMER_REASONS[charId] : undefined;
+  const x: Ctx = {
+    f: spec.facts, reasons: spec.reasons, founder, company: s.company,
+    n: (k) => Number(spec.facts[k] ?? 0), why: "",
+  };
+  x.why = spec.reasons.map((r) => reasonTable?.[r]?.(x)).filter(Boolean).join(" ");
+
+  let body: string;
+  if (spec.intent === "cus_question") {
+    const topic = String(spec.facts.topic || "price");
+    const q = CUS_QUESTION[charId]?.[topic] ?? CUS_QUESTION_GENERIC[topic] ?? "Tell me more.";
+    body = spec.facts.priceOk && topic !== "price" ? `${PRICE_OK[charId] ?? "The price is fine."} ${q}` : q;
+  } else {
+    const table = p.type === "investor" ? T_INVESTOR[charId] : p.type === "customer" ? T_CUSTOMER[charId] : T_CANDIDATE[charId];
+    const t = T_ANY[charId]?.[spec.intent] ?? table?.[spec.intent];
+    body = t ? t(x) : "Noted.";
+  }
+  if (spec.reasons.includes("caught_lie") && p.type !== "investor" && LIE_LINE[charId]) {
+    body += `\n\n${LIE_LINE[charId]}`;
+  }
+  const terse = charId === "margo" || charId === "tessa";
+  const greet = (GREETING[charId] ?? ((f: string) => `Hi ${f},\n\n`))(founder);
+  const sign = SIGNOFF[charId] ?? p.signoff;
+  return `${greet}${body.replace(/\s+$/, "")}\n\n${sign}`.replace(/ +\n/g, "\n") + (terse ? "" : "");
+}
+
+/** The three emails waiting in the inbox on day 1. */
+export function openingEmails(s: GameState): { charId: string; body: string }[] {
+  const founder = s.founder.trim().split(/\s+/)[0] || "there";
+  return [
+    {
+      charId: "rosa",
+      body: `Hi ${founder},\n\nMy cousin runs a café in Oakland and says she uses your app for her invoices. I have three taquerias and a commissary and I'm six weeks behind on mine. Does it work for a place my size, and what does it cost?\n\nRosa`,
+    },
+    {
+      charId: "margo",
+      body: `a restaurant owner I trust says you're building something her bookkeeper hates. that's usually a good sign. what is it? three lines: what it does, who pays, how much they pay.\n\n— M`,
+    },
+    {
+      charId: "arjun",
+      body: `Hi ${founder},\n\nI saw your post looking for a founding engineer. I've spent a few years on receipt OCR and reconciliation, so the problem caught my eye. Before I get interested: how many months of runway do you have, and what would I own technically?\n\nArjun`,
+    },
+  ];
+}
