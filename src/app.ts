@@ -4,23 +4,27 @@
 
 import { ORDER, PROFILE_BY_ID, PROFILES, type CharacterProfile } from "./characters.ts";
 import {
-  acceptCard, buildPoints, counterCard, declineCard, endDay, HORIZON, introTargets, metricsSnapshot, newGame, openRole,
-  pathsTo, processEmail, prospect, quitRun, rapportPips, readContext, replyEventFor, restoreWorld, ROLE_LABEL, SEARCH_SIZE,
-  sendEmail, setBuilding, setReplyText, markRead, unreadCount,
+  acceptCard, buildPoints, counterCard, declineCard, endDay, FULL_TIME_BURN, introTargets, metricsSnapshot, migrateV2, newGame, openRole,
+  pathsTo, processEmail, prospect, quitJob, quitRun, rapportPips, readContext, replyEventFor, restoreWorld, ROLE_LABEL, SEARCH_SIZE,
+  sendEmail, setBuilding, setReplyText, markRead, STARTS, unreadCount, type NewGameOptions,
 } from "./engine.ts";
-import { classifyError, llmRead, llmWrite, type SampleFn } from "./llm.ts";
-import { FEATURES } from "./product.ts";
+import { buildMarket, classifyError, llmRead, llmWrite, type SampleFn } from "./llm.ts";
+import { marketOf } from "./market.ts";
+import { feat } from "./product.ts";
 import { MAX_EMAIL_CHARS, scriptedRead } from "./reader.ts";
 import { canAskIntro, topicLabel } from "./rules.ts";
 import * as sel from "./selectors.ts";
 import {
   FEATURE_IDS, type Attachment, type CandidateRole, type CandidateState, type Card, type CharState, type CharType,
-  type EmailReading, type FeatureId, type GameState, type Message,
+  type EmailReading, type FeatureId, type GameState, type Message, type StartId,
 } from "./types.ts";
 import { money, moneyShort, scriptedReply } from "./writer.ts";
 
-const SAVE_KEY = "warm-intro.v2.save";
-const ARCHIVE_KEY = "warm-intro.v2.earlier";
+const SAVE_KEY = "warm-intro.v3.save";
+const ARCHIVE_KEY = "warm-intro.v3.earlier";
+// runs saved by the previous version: read once, carried forward, never written to
+const OLD_SAVE_KEY = "warm-intro.v2.save";
+const OLD_ARCHIVE_KEY = "warm-intro.v2.earlier";
 
 interface Ui {
   sel: string;
@@ -42,10 +46,14 @@ interface Ui {
   counter: string | null;
   counterValue: string;
   status: string;
-  setup: boolean;
-  setupArmed: boolean;
   help: 0 | 1 | 2;
   company: boolean;
+  starting: boolean; // the "start a company" sheet is open
+  form: { idea: string; company: string; founder: string; start: StartId };
+  world: "" | "working" | "failed"; // making a world from the idea
+  worldNote: string;
+  seenRound: boolean; // the "round closed" sheet has been shown for this run
+  jobArmed: boolean;
 }
 
 interface Earlier { when: string; G: GameState }
@@ -102,10 +110,13 @@ function fetchStored<T>(key: string): T | null {
 }
 const validRun = (g: unknown): g is GameState => {
   const x = g as GameState;
-  return !!x && x.v === 2 && !!x.chars && !!x.threads && !!x.features && Array.isArray(x.found);
+  return !!x && x.v === 3 && !!x.chars && !!x.threads && !!x.features && Array.isArray(x.people) && x.people.length > 0 &&
+    Array.isArray(x.milestones) && x.people.every((p) => !!p && !!x.chars[p.id] && Array.isArray(x.threads[p.id]));
 };
+const keptUi = () => ({ sel: ui.sel, tab: ui.tab, coach: ui.coach, mode: ui.mode, help: ui.help, seenRound: ui.seenRound });
 function save(): void {
-  store(SAVE_KEY, { G, ui: { sel: ui.sel, tab: ui.tab, coach: ui.coach, mode: ui.mode, help: ui.help } });
+  if (ui.starting && G.stats.sent === 0 && G.day <= 1) return; // nothing has been started yet
+  store(SAVE_KEY, { G, ui: keptUi() });
 }
 function earlierRuns(): Earlier[] {
   const list = fetchStored<Earlier[]>(ARCHIVE_KEY);
@@ -189,6 +200,10 @@ const ASK_LABEL: Record<string, string> = {
 
 function roundSummary(): string {
   const parts: string[] = [];
+  if (G.round) {
+    return `Seed round closed on day ${G.round.day}: ${moneyShort(G.round.amount)} from ${PROFILE_BY_ID[G.round.leadId]?.org ?? "your lead"} at ${moneyShort(G.round.postMoney)} post-money. You own ${(G.round.capTable.founder * 100).toFixed(1)}%.`;
+  }
+  if (G.sold > 0) parts.push(`Friends and family own ${(G.sold * 100).toFixed(0)}%`);
   for (const card of Object.values(G.cards)) {
     const who = PROFILE_BY_ID[card.from]!.first;
     if (card.status === "accepted" && card.kind === "safe") parts.push(`${who} in for ${moneyShort(card.amount)}`);
@@ -204,7 +219,7 @@ function roundSummary(): string {
 
 function buildingLabel(): string {
   if (G.building === "polish") return "Polish";
-  return `${FEATURES[G.building].name} (${G.features[G.building].done}/${FEATURES[G.building].cost})`;
+  return `${feat(G, G.building).name} (${G.features[G.building].done}/${feat(G, G.building).cost})`;
 }
 
 /** How this person came to know you, or could. */
@@ -264,7 +279,7 @@ function drawRail(): void {
       h("div", { class: "co" }, `${G.company} · ${G.founder}`),
     ),
     h("div", { class: "daybox" },
-      h("div", { class: "day" }, h("b", null, `Day ${Math.min(G.day, HORIZON)}`), h("span", null, ` of ${HORIZON}`)),
+      h("div", { class: "day" }, h("b", null, `Day ${G.day}`), h("span", null, G.day > 60 ? ` · month ${Math.ceil(G.day / 30)}` : "")),
       h("div", { class: "focus" }, focusPips, h("span", null, G.focus === 1 ? "1 block of your day left" : `${G.focus} blocks of your day left`)),
       h("p", { class: "fine blocknote" }, `An email, a meeting or a search takes a block. What is left at the end of the day goes into the product: ${pts} build ${pts === 1 ? "point" : "points"} today, on ${buildingLabel().toLowerCase()}.`),
       h("div", { class: "btns" },
@@ -272,6 +287,14 @@ function drawRail(): void {
         h("button", { class: "btn", type: "button", disabled: over || busy, title: "Jump ahead to the day the next email arrives", onclick: () => void advance(true) }, "Skip to next mail"),
       ),
       h("p", { class: "status", id: "status", role: "status", "aria-live": "polite" }, ui.status),
+      G.job && !over && h("div", { class: "jobbox" },
+        h("p", { class: "fine" }, `You still have a job, so your day has ${G.blocksBase} blocks and no investor will lead a round. Quitting gives you ${STARTS[0]!.blocks}, and puts your own costs on the company: ${money(FULL_TIME_BURN)} a month.`),
+        ui.jobArmed
+          ? h("div", { class: "btns" },
+            h("button", { class: "btn primary small", type: "button", onclick: () => { ui.jobArmed = false; act(() => quitJob(G)); } }, "Confirm: quit the job"),
+            h("button", { class: "btn small", type: "button", onclick: () => { ui.jobArmed = false; drawRail(); } }, "Not yet"))
+          : h("button", { class: "btn small", type: "button", onclick: () => { ui.jobArmed = true; drawRail(); } }, "Quit your job"),
+      ),
     ),
     h("button", { class: "btn companytoggle", type: "button", "aria-expanded": ui.company, onclick: () => { ui.company = !ui.company; drawRail(); } },
       ui.company ? "Hide company" : `Company: ${money(G.cash)} · ${days >= 9999 ? longRunway.toLowerCase() : days + " days"} of runway`),
@@ -279,10 +302,18 @@ function drawRail(): void {
       h("div", { class: "stats" },
         stat("Cash", money(G.cash), undefined, undefined, days < 30 ? "bad" : ""),
         stat("Runway", days >= 9999 ? longRunway : `${days} days`, undefined, days >= 9999 ? 1 : days / 180, days < 30 ? "bad" : ""),
-        stat("Monthly revenue", money(sel.mrr(G)), pilots > 0 ? `${money(pilots)} of it from pilots` : `${sel.payingCustomers(G)} paying restaurants`),
-        stat("Monthly burn", money(sel.burn(G)), team.length ? `You + ${team.join(", ")}` : "Just you, rent and servers"),
+        stat("Monthly revenue", money(sel.mrr(G)), pilots > 0 ? `${money(pilots)} of it from pilots` : `${sel.payingCustomers(G)} paying customers`),
+        stat("Monthly burn", money(sel.burn(G)), team.length ? `You + ${team.slice(0, 4).join(", ")}${team.length > 4 ? ` and ${team.length - 4} more` : ""}` : G.job ? "Servers and tools. Your job pays your rent." : "Just you, rent and servers"),
         stat("Product", `${Math.round(G.productQ * 100)} / 100`, `Building: ${buildingLabel()}`, G.productQ),
-        stat("Round", "", roundSummary()),
+        stat("Customers", `${sel.accounts(G)} of ${sel.capacity(G)}`, sel.accounts(G) > sel.capacity(G) ? "More than your team can look after. Some will leave." : `Each person on the team can look after about ${sel.CUSTOMERS_PER_PERSON}.`,
+          sel.accounts(G) / Math.max(1, sel.capacity(G)), sel.accounts(G) > sel.capacity(G) ? "bad" : ""),
+        stat("Funding", "", roundSummary()),
+      ),
+      h("div", { class: "journal marks" },
+        h("div", { class: "stat-l" }, `Milestones · ${G.milestones.length}`),
+        G.milestones.length
+          ? h("ol", null, ...G.milestones.slice(-6).reverse().map((m) => h("li", null, h("b", null, `Day ${m.day} `), m.text)))
+          : h("p", { class: "fine" }, "Nothing yet. There is no finish line here; these just mark what you have done."),
       ),
       h("div", { class: "journal" },
         h("div", { class: "stat-l" }, "Log"),
@@ -294,36 +325,8 @@ function drawRail(): void {
           h("input", { type: "checkbox", checked: ui.coach, onchange: (e: Event) => { ui.coach = (e.target as HTMLInputElement).checked; save(); drawThread(); } }),
           h("span", null, "Coach notes under my emails")),
         h("button", { class: "link", type: "button", onclick: () => { ui.help = ui.help === 2 ? 0 : 2; ui.view = "thread"; ui.company = false; save(); drawAll(); $("msgs").scrollTop = 0; } }, ui.help === 2 ? "Hide how to play" : "How to play"),
-        h("button", { class: "link", type: "button", onclick: () => { ui.setup = !ui.setup; ui.setupArmed = false; drawRail(); } }, "Runs: new, or bring one back"),
+        h("button", { class: "link", type: "button", onclick: () => openStart() }, "Start another company, or bring one back"),
       ),
-      ui.setup && setupForm(),
-    ),
-  );
-}
-
-function setupForm(): HTMLElement {
-  const founder = h("input", { type: "text", value: G.founder, maxlength: 40, "aria-label": "Your name" });
-  const company = h("input", { type: "text", value: G.company, maxlength: 30, "aria-label": "Company name" });
-  const seed = h("input", { type: "text", inputmode: "numeric", value: String(Math.floor(Math.random() * 90000) + 10000), "aria-label": "Seed" });
-  const go = () => startRun(parseInt(seed.value.replace(/\D/g, ""), 10) || 1, founder.value, company.value);
-  const hasProgress = G.stats.sent > 0 || G.day > 1;
-  const earlier = earlierRuns();
-  return h("div", { class: "setup" },
-    h("form", { onsubmit: (e: Event) => { e.preventDefault(); if (hasProgress && !ui.setupArmed) { ui.setupArmed = true; drawRail(); } else go(); } },
-      h("label", null, h("span", null, "Your name"), founder),
-      h("label", null, h("span", null, "Company"), company),
-      h("label", null, h("span", null, "Seed"), seed),
-      ui.setupArmed
-        ? h("p", { class: "fine warn" }, `This puts your current run (day ${G.day}, ${G.stats.sent} emails) aside and starts over. You can bring it back from the list below.`)
-        : h("p", { class: "fine" }, "Same seed, same starting world. Your current run is set aside, not deleted."),
-      h("button", { class: "btn primary", type: "submit" }, ui.setupArmed ? "Yes, start a new run" : "Start a new run"),
-    ),
-    earlier.length > 0 && h("div", { class: "earlier" },
-      h("div", { class: "stat-l" }, "Earlier runs"),
-      ...earlier.map((e, i) => h("div", { class: "earlier-row" },
-        h("span", null, `${e.G.company}, day ${e.G.day}, ${e.G.stats.sent} emails${e.G.status !== "playing" ? ` (${e.G.status})` : ""}`),
-        h("button", { class: "link", type: "button", onclick: () => restoreRun(i) }, "Bring back"),
-      )),
     ),
   );
 }
@@ -392,18 +395,19 @@ function peopleIds(): string[] {
     .sort((a, b) => score(b) - score(a));
 }
 
-const SUBS: Record<CharType, [string, string][]> = {
-  customer: [["", "Any restaurant business"], ["independent", "Independent restaurants"], ["group", "Restaurant groups"], ["chain", "Chains and franchises"]],
-  investor: [["", "Any investor"], ["angel", "Angels"], ["seed", "Seed funds"]],
-  candidate: [["", "Anyone to hire"], ["engineer", "Engineers"], ["sales", "Salespeople"], ["designer", "Designers"]],
-};
+function subs(type: CharType): [string, string][] {
+  const m = marketOf(G);
+  if (type === "customer") return [["", `Any of the ${m.buyers} you sell to`], ["small", m.small.label], ["mid", m.mid.label], ["large", m.large.label]];
+  if (type === "investor") return [["", "Any investor"], ["angel", "Angels"], ["seed", "Seed funds"]];
+  return [["", "Anyone to hire"], ["engineer", "Engineers"], ["sales", "Salespeople"], ["designer", "Designers"]];
+}
 
 function finder(): HTMLElement {
   const over = G.status !== "playing";
   const typeSel = h("select", { "aria-label": "Kind of person", onchange: (e: Event) => { ui.find.type = (e.target as HTMLSelectElement).value as CharType; ui.find.sub = ""; drawList(); } },
     ...(["customer", "investor", "candidate"] as CharType[]).map((t) => h("option", { value: t, selected: ui.find.type === t }, `${TYPE_LABEL[t]}s`)));
   const subSel = h("select", { "aria-label": "Which kind", onchange: (e: Event) => { ui.find.sub = (e.target as HTMLSelectElement).value; } },
-    ...SUBS[ui.find.type].map(([v, label]) => h("option", { value: v, selected: ui.find.sub === v }, label)));
+    ...subs(ui.find.type).map(([v, label]) => h("option", { value: v, selected: ui.find.sub === v }, label)));
   const city = h("input", { type: "text", value: ui.find.city, maxlength: 28, placeholder: "Any city, anywhere", "aria-label": "City", oninput: (e: Event) => { ui.find.city = (e.target as HTMLInputElement).value; } });
   return h("form", {
     class: "finder",
@@ -445,7 +449,7 @@ function productPane(): HTMLElement {
           on ? h("span", { class: "pill you" }, "Building now") : h("button", { class: "btn small", type: "button", disabled: over, onclick: () => { setBuilding(G, "polish"); save(); drawAll(); } }, "Build this")),
       );
     }
-    const f = FEATURES[id];
+    const f = feat(G, id);
     const st = G.features[id];
     return h("div", { class: `feat ${on ? "on" : ""} ${st.shipped ? "done" : ""}` },
       h("div", { class: "feat-n" }, f.name),
@@ -459,12 +463,12 @@ function productPane(): HTMLElement {
     );
   };
   const role = (r: CandidateRole, what: string) => {
-    const filled = sel.hasRole(G, r);
+    const have = sel.hires(G).filter((c) => c.role === r).length;
     const open = G.openRoles.includes(r);
     return h("div", { class: "role" },
-      h("div", null, h("b", null, ROLE_LABEL[r].charAt(0).toUpperCase() + ROLE_LABEL[r].slice(1)), h("span", { class: "fine" }, ` ${what}`)),
-      filled ? h("span", { class: "pill good" }, "Hired") : open ? h("span", { class: "pill live" }, "Posted")
-        : h("button", { class: "btn small", type: "button", disabled: over || G.focus <= 0, onclick: () => { const res = openRole(G, r); if (!res.ok) return flash(res.error); ui.status = "Role posted. Applicants write in over the next week."; save(); drawAll(); } }, "Post (1 block)"),
+      h("div", null, h("b", null, ROLE_LABEL[r].charAt(0).toUpperCase() + ROLE_LABEL[r].slice(1)), h("span", { class: "fine" }, ` ${what}${have ? ` · ${have} on the team` : ""}`)),
+      open ? h("span", { class: "pill live" }, "Posted")
+        : h("button", { class: "btn small", type: "button", disabled: over || G.focus <= 0, onclick: () => { const res = openRole(G, r); if (!res.ok) return flash(res.error); ui.status = "Role posted. Applicants write in over the next week."; save(); drawAll(); } }, have ? "Post again (1 block)" : "Post (1 block)"),
     );
   };
   const pts = buildPoints(G);
@@ -472,10 +476,10 @@ function productPane(): HTMLElement {
     h("p", { class: "fine lead" }, `Build time today: ${pts} ${pts === 1 ? "point" : "points"} if you end the day now. Your unspent blocks count, and so does your team. Customers only get what has shipped; telling one the product does something it does not gets found out in their pilot.`),
     card("polish"), ...FEATURE_IDS.map((id) => card(id)),
     h("h2", { class: "group" }, "Hiring"),
-    h("p", { class: "fine lead" }, "Posting a role brings applicants. You can also look for people yourself under People."),
+    h("p", { class: "fine lead" }, `Posting a role brings applicants. You can also look for people yourself under People. Every person on the team, whatever their role, can look after about ${sel.CUSTOMERS_PER_PERSON} more customers.`),
     role("engineer", "adds build points every day"),
-    role("sales", "brings leads to you and gives you a fifth block"),
-    role("designer", "raises quality and helps cafés sign up alone"),
+    role("sales", "brings leads to you and gives you one more block"),
+    role("designer", "raises quality and helps small customers sign up alone"),
   );
 }
 
@@ -637,9 +641,12 @@ function messageView(m: Message, p: CharacterProfile): HTMLElement {
 }
 
 function helpCard(): HTMLElement {
+  const m = marketOf(G);
+  const what = `${G.company} ${m.oneLiner}.`;
+  const have = G.selfServeMrr > 0 ? "A dozen small customers already pay for it." : G.productQ < 0.15 ? "Nothing is built yet." : "There is a rough first version and no customers.";
   if (ui.help === 1) {
     return h("section", { class: "help brief" },
-      h("p", null, h("b", null, "Your goal: "), `sign a term sheet from a lead investor before day ${HORIZON}, and before the cash runs out. Three people have written to you; ${PROFILES.length - 3} others have never heard of you, and you can always find more. Your day has four blocks to split between writing to people and building the product. `,
+      h("p", null, h("b", null, `${what} `), `${have} There is no finish line: the company lasts as long as the money does, and what you make of it is up to you. ${inboxIds().length} people have written to you; ${PROFILES.length - inboxIds().length} others have never heard of you, and you can always find more. `,
         h("button", { class: "link", type: "button", onclick: () => { ui.help = 2; save(); drawThread(); $("msgs").scrollTop = 0; } }, "How to play"),
         " ",
         h("button", { class: "link", type: "button", onclick: () => { ui.help = 0; save(); drawThread(); } }, "Hide")),
@@ -648,12 +655,13 @@ function helpCard(): HTMLElement {
   return h("section", { class: "help" },
     h("h3", null, "How to play"),
     h("ul", null,
-      h("li", null, `You are ${G.founder}, founder of ${G.company}. It turns a photo of an invoice into finished books for independent restaurants. A dozen small cafés already pay for it.`),
-      h("li", null, `The goal: sign a term sheet from a lead investor before day ${HORIZON}, and before the cash runs out.`),
-      h("li", null, "Your day has four blocks. An email, a meeting or a search for new people takes one. Whatever you leave unspent goes into building the product. End the day when you are done; replies come on later days."),
-      h("li", null, "People: the Inbox holds the people you are talking to. Everyone else is under People, where you can search, read profiles to judge who is worth your time, and look for people nobody has shown you yet, in any city."),
+      h("li", null, `You are ${G.founder}, founder of ${G.company}. ${what} ${have}`),
+      h("li", null, "Nothing is asked of you and nothing ends the run except an empty bank account. Sign customers, raise money or don't, hire, grow slowly or fast. Milestones in the company panel mark what you have done."),
+      h("li", null, `Your day has ${G.blocksBase} blocks. An email, a meeting or a search for new people takes one. Whatever you leave unspent goes into building the product. End the day when you are done; replies come on later days.`),
+      h("li", null, `People: the Inbox holds the people you are talking to. Everyone else is under People, where you can search, read profiles to judge who is worth your time, and look for people nobody has shown you yet, in any city. You sell to ${m.buyers} of three sizes: ${m.small.label.toLowerCase()}, ${m.mid.label.toLowerCase()} and ${m.large.label.toLowerCase()}.`),
       h("li", null, "Strangers skip about half of the email they get. Someone who trusts you can introduce you, and then the other person writes to you first. Ask from the compose box of the person you know."),
       h("li", null, "Product: customers want specific things. Choose what to build under Product. If you tell a customer the product does something it does not, their pilot will show it."),
+      h("li", null, `Customers decide again every month. A weak product, a missing feature they need, or a team looking after more than about ${sel.CUSTOMERS_PER_PERSON} customers per person loses them.`),
       h("li", null, "Prices, job offers and your numbers only count as attachments. An attachment can go out without a note. Words alone never move money, and investors check your numbers."),
     ),
     h("button", { class: "link", type: "button", onclick: () => { ui.help = 0; save(); drawThread(); } }, "Got it, hide this"),
@@ -878,7 +886,7 @@ async function reword(eventId: string, charId: string, playerEmail: string, gen:
   if (!ev || ev.type !== "reply") return;
   const draft = scriptedReply(G, charId, ev.spec);
   try {
-    const text = await llmWrite(sample!, charId, draft, firstName(), G.company, playerEmail);
+    const text = await llmWrite(sample!, charId, draft, firstName(), G.company, playerEmail, marketOf(G).oneLiner);
     if (gen === runGen && text) setReplyText(G, eventId, text);
   } catch (e) {
     llmFailed(e);
@@ -964,60 +972,211 @@ async function advance(skip: boolean): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// endings
+// sheets: starting a company, a round closing, a company ending
 
-function drawEnd(): void {
-  const end = $("end");
-  const e = G.ending;
-  if (!e) { end.hidden = true; end.replaceChildren(); return; }
-  end.hidden = false;
-  const facts = h("dl", { class: "facts" });
-  const row = (k: string, v: string, wideRow = false) => facts.append(h("div", { class: wideRow ? "wide" : "" }, h("dt", null, k), h("dd", null, v)));
-  row("Day", String(Math.min(e.day, HORIZON)));
-  row("Emails sent", String(G.stats.sent));
-  row("Monthly revenue", money(e.mrr));
-  row("Customers", String(e.customers));
-  row("Team", e.team.length ? `You, ${e.team.join(", ")}` : "Just you", true);
-  const sheet = h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "endtitle" }, h("div", { class: "stripe", "aria-hidden": "true" }));
-  if (e.kind === "won" && e.capTable) {
-    const lead = PROFILE_BY_ID[e.leadId!]!;
-    const ct = e.capTable;
-    const seg = (cls: string, v: number, label: string) => v > 0.0005 ? h("i", { class: cls, style: `flex:${v}`, title: `${label} ${(v * 100).toFixed(1)}%` }) : null;
-    sheet.append(
-      h("div", { class: "end-k" }, `Day ${e.day} · seed round closed`),
-      h("h2", { id: "endtitle" }, `${lead.org} leads. ${moneyShort(e.amount!)} at ${moneyShort(e.postMoney!)} post-money.`),
-      h("p", { class: "end-big" }, "Your stake is worth ", h("b", null, moneyShort(e.stakeValue!)), " on paper."),
-      h("div", { class: "cap", role: "img", "aria-label": "Ownership after the round" }, seg("f", ct.founder, "You"), seg("t", ct.team, "Team"), seg("a", ct.angel, "Angels"), seg("l", ct.lead, lead.first)),
-      h("ul", { class: "cap-key" },
-        h("li", null, h("i", { class: "f" }), `You ${(ct.founder * 100).toFixed(1)}%`),
-        ct.team > 0.0005 && h("li", null, h("i", { class: "t" }), `Team ${(ct.team * 100).toFixed(1)}%`),
-        ct.angel > 0.0005 && h("li", null, h("i", { class: "a" }), `Angels ${(ct.angel * 100).toFixed(2)}%`),
-        h("li", null, h("i", { class: "l" }), `${lead.first} ${(ct.lead * 100).toFixed(1)}%`),
+const newSeed = () => Math.floor(Math.random() * 9_000_000) + 1_000_000;
+let worldGen = 0;
+let worldAbort: AbortController | null = null;
+let worldTimer = 0;
+let worldSince = 0;
+
+function openStart(): void {
+  ui.starting = true;
+  ui.world = "";
+  ui.worldNote = "";
+  ui.form.founder = G.founder;
+  drawOverlay();
+  (document.getElementById("idea") as HTMLTextAreaElement | null)?.focus();
+}
+
+function closeStart(): void {
+  cancelWorld();
+  ui.starting = false;
+  drawOverlay();
+}
+
+function cancelWorld(): void {
+  worldGen++;
+  worldAbort?.abort();
+  worldAbort = null;
+  window.clearInterval(worldTimer);
+  if (ui.world === "working") ui.world = "";
+}
+
+/** Ask Claude to turn the idea into a market, then start a run in the world generated from it. */
+async function makeWorld(): Promise<void> {
+  const f = ui.form;
+  const idea = f.idea.trim();
+  if (ui.world === "working") return;
+  if (idea.split(/\s+/).length < 4) { ui.world = "failed"; ui.worldNote = "Say what the company makes and who pays for it, in a sentence or two."; return drawStartState(); }
+  if (!sample || llm !== "ready") return drawStartState();
+  const gen = ++worldGen;
+  worldAbort = new AbortController();
+  ui.world = "working";
+  ui.worldNote = "";
+  worldSince = Date.now();
+  window.clearInterval(worldTimer);
+  worldTimer = window.setInterval(drawStartState, 1000);
+  drawStartState();
+  try {
+    const market = await buildMarket(sample, idea, f.company.trim() || "the company", worldAbort.signal);
+    if (gen !== worldGen) return;
+    window.clearInterval(worldTimer);
+    ui.world = "";
+    startRun(newSeed(), f.founder, f.company, { market, start: f.start });
+  } catch (e) {
+    if (gen !== worldGen) return;
+    window.clearInterval(worldTimer);
+    const kind = classifyError(e);
+    if (kind === "permanent") { llm = "off"; sample = null; }
+    ui.world = "failed";
+    ui.worldNote = kind === "permanent" ? "Claude is not available in this session, so a world cannot be made from your idea here. You can still play the built-in example."
+      : kind === "rate_limited" ? "Claude is busy right now. Wait a minute and try again, or play the built-in example."
+        : "That did not produce a usable world. Try again, or say the idea another way.";
+    drawStartState();
+    drawRail();
+  }
+}
+
+/** Update the start sheet's button and note without touching what the player is typing. */
+function drawStartState(): void {
+  const go = document.getElementById("startgo") as HTMLButtonElement | null;
+  const note = document.getElementById("startnote");
+  const cancel = document.getElementById("startcancel") as HTMLButtonElement | null;
+  if (!go || !note || !ui.starting) return;
+  const working = ui.world === "working";
+  go.disabled = working || llm !== "ready";
+  go.textContent = working ? "Building the world…" : llm === "connecting" ? "Connecting to Claude…" : "Build this world";
+  if (cancel) cancel.hidden = !working;
+  note.className = `fine ${ui.world === "failed" ? "warn" : ""}`;
+  note.textContent = working
+    ? `Claude is working out who buys this, what they need, and who would invest in it or work on it. This usually takes under a minute (${Math.round((Date.now() - worldSince) / 1000)}s).`
+    : ui.worldNote ? ui.worldNote
+      : llm === "off" ? "Claude is not available in this session, so a world cannot be made from your idea here. You can still play the built-in example."
+        : llm === "connecting" ? "Waiting for Claude. The first time, Claude asks whether this page may use it."
+          : "Claude turns the idea into a market, on your Claude usage, and every person in the world is then generated from it. Nobody is written in advance.";
+}
+
+function startSheet(): HTMLElement {
+  const f = ui.form;
+  const hasRun = G.stats.sent > 0 || G.day > 1;
+  const earlier = earlierRuns();
+  const idea = h("textarea", {
+    id: "idea", rows: 3, maxlength: 400, "aria-label": "What are you building?",
+    placeholder: "For example: software that fills cancelled appointments for dental clinics by texting the waiting list",
+    oninput: (e: Event) => {
+      f.idea = (e.target as HTMLTextAreaElement).value;
+      if (ui.world === "failed" && llm !== "off") { ui.world = ""; ui.worldNote = ""; drawStartState(); }
+    },
+  });
+  idea.value = f.idea;
+  const field = (label: string, key: "company" | "founder", max: number, placeholder: string) => h("label", null, h("span", null, label),
+    h("input", { type: "text", value: f[key], maxlength: max, placeholder, oninput: (e: Event) => { f[key] = (e.target as HTMLInputElement).value; } }));
+  const starts = h("fieldset", { class: "starts" }, h("legend", null, "How do you start?"),
+    ...STARTS.map((s) => h("label", { class: "startopt" },
+      h("input", { type: "radio", name: "start", value: s.id, checked: f.start === s.id, onchange: () => { f.start = s.id; } }),
+      h("span", null, h("b", null, s.name), h("span", { class: "fine" }, ` ${s.blurb}`)))));
+  const builtin = () => { cancelWorld(); startRun(newSeed(), f.founder, f.company, { start: f.start }); };
+  return h("div", { class: "sheet start", role: "dialog", "aria-modal": "true", "aria-labelledby": "starttitle" },
+    h("div", { class: "stripe", "aria-hidden": "true" }),
+    h("div", { class: "end-k" }, "Warm Intro"),
+    h("h2", { id: "starttitle" }, "Start a company"),
+    h("form", { class: "startform", onsubmit: (e: Event) => { e.preventDefault(); void makeWorld(); } },
+      h("label", null, h("span", null, "What are you building, and who pays for it?"), idea),
+      h("p", { class: "fine" }, "Any idea works if businesses pay for it by the month. The world you play in is made from this."),
+      h("div", { class: "pair" }, field("Company name", "company", 30, "Your company"), field("Your name", "founder", 40, "Jordan Avery")),
+      starts,
+      h("div", { class: "end-actions" },
+        h("button", { class: "btn primary", type: "submit", id: "startgo" }, "Build this world"),
+        h("button", { class: "btn", type: "button", id: "startcancel", hidden: true, onclick: () => { cancelWorld(); drawStartState(); } }, "Cancel"),
+        h("button", { class: "btn quiet", type: "button", onclick: builtin }, "Play the built-in example instead"),
       ),
-      facts,
-      h("p", { class: "fine" }, "A faster close, a higher valuation and less equity given away all raise the number."),
-    );
-  } else {
+      h("p", { class: "fine", id: "startnote", role: "status", "aria-live": "polite" }),
+      h("p", { class: "fine" }, "The built-in example is a bookkeeping startup for restaurants. It needs no Claude, and ten of its people are hand-written."),
+    ),
+    (hasRun || earlier.length > 0) && h("div", { class: "earlier" },
+      h("div", { class: "stat-l" }, "Your runs"),
+      hasRun && h("div", { class: "earlier-row" },
+        h("span", null, G.status === "playing"
+          ? `${G.company}, day ${G.day}: the run you are in. Starting another sets it aside; it is not deleted.`
+          : `${G.company}, day ${G.day}: ended. Starting another keeps it in this list.`),
+        h("button", { class: "link", type: "button", onclick: () => closeStart() }, G.status === "playing" ? "Back to it" : "Look at it")),
+      ...earlier.map((e, i) => h("div", { class: "earlier-row" },
+        h("span", null, `${e.G.company}, day ${e.G.day}, ${e.G.stats.sent} emails${e.G.status !== "playing" ? " (ended)" : ""}`),
+        h("button", { class: "link", type: "button", onclick: () => restoreRun(i) }, "Bring back"),
+      )),
+    ),
+  );
+}
+
+function capBar(ct: NonNullable<GameState["round"]>["capTable"], leadFirst: string): Node[] {
+  const seg = (cls: string, v: number, label: string) => v > 0.0005 ? h("i", { class: cls, style: `flex:${v}`, title: `${label} ${(v * 100).toFixed(1)}%` }) : null;
+  return [
+    h("div", { class: "cap", role: "img", "aria-label": "Ownership after the round" }, seg("f", ct.founder, "You"), seg("t", ct.team, "Team"), seg("a", ct.angel, "Earlier investors"), seg("l", ct.lead, leadFirst)),
+    h("ul", { class: "cap-key" },
+      h("li", null, h("i", { class: "f" }), `You ${(ct.founder * 100).toFixed(1)}%`),
+      ct.team > 0.0005 && h("li", null, h("i", { class: "t" }), `Team ${(ct.team * 100).toFixed(1)}%`),
+      ct.angel > 0.0005 && h("li", null, h("i", { class: "a" }), `Earlier investors ${(ct.angel * 100).toFixed(2)}%`),
+      h("li", null, h("i", { class: "l" }), `${leadFirst} ${(ct.lead * 100).toFixed(1)}%`),
+    ),
+  ];
+}
+
+function drawOverlay(): void {
+  const end = $("end");
+  const sheet = (...kids: Kid[]) => h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "endtitle" }, h("div", { class: "stripe", "aria-hidden": "true" }), ...kids);
+  end.classList.toggle("solid", ui.starting && G.stats.sent === 0 && G.day <= 1); // no run behind the sheet yet
+  if (ui.starting) {
+    end.hidden = false;
+    end.replaceChildren(startSheet());
+    drawStartState();
+    return;
+  }
+  const e = G.ending;
+  if (e) {
+    const facts = h("dl", { class: "facts" });
+    const row = (k: string, v: string, wideRow = false) => facts.append(h("div", { class: wideRow ? "wide" : "" }, h("dt", null, k), h("dd", null, v)));
+    row("Days", String(e.day));
+    row("Emails sent", String(G.stats.sent));
+    row("Monthly revenue", money(e.mrr));
+    row("Customers", String(e.customers));
+    row("Team", e.team.length ? `You, ${e.team.join(", ")}` : "Just you", true);
     const why: Record<string, [string, string]> = {
-      cash: ["The bank account hit zero.", "Payroll and rent outran revenue before an investor committed. Hiring is the fastest way to spend the runway; customers and an angel check are the fastest ways to extend it."],
-      time: [`Day ${HORIZON} arrived without a lead investor.`, "The round never came together. Investors move on numbers: signed customers first, then a verified snapshot when you are past the bar they named."],
-      investors: ["Every investor who could lead has passed.", "With nobody left to lead, the round cannot close. Passes are usually final after a broken promise, an inflated number or one counter too many."],
+      cash: ["The bank account hit zero.", "Costs outran revenue before more money came in. Hiring is the fastest way to spend the runway; customers and investors are the ways to extend it."],
       quit: ["You shut the company down.", "Sometimes that is the right call."],
     };
-    const [title, body] = why[e.reason] ?? why.time!;
-    sheet.append(
-      h("div", { class: "end-k" }, `Day ${Math.min(e.day, HORIZON)} · the run is over`),
+    const [title, body] = why[e.reason] ?? why.quit!;
+    end.hidden = false;
+    end.replaceChildren(sheet(
+      h("div", { class: "end-k" }, `Day ${e.day} · ${G.company} is over`),
       h("h2", { id: "endtitle" }, title),
       h("p", null, body),
+      G.milestones.length > 0 && h("p", null, `Along the way: ${G.milestones.map((m) => m.text.replace(/\.$/, "")).slice(-8).join("; ")}.`),
       facts,
-    );
+      h("div", { class: "end-actions" },
+        h("button", { class: "btn primary", type: "button", onclick: () => openStart() }, "Start another company"),
+        h("button", { class: "btn quiet", type: "button", onclick: () => { end.hidden = true; } }, "Look at the inbox"),
+      ),
+    ));
+    return;
   }
-  sheet.append(h("div", { class: "end-actions" },
-    h("button", { class: "btn primary", type: "button", onclick: () => startRun(Math.floor(Math.random() * 90000) + 10000, G.founder, G.company) }, "Play again with a new seed"),
-    h("button", { class: "btn", type: "button", onclick: () => startRun(G.seed, G.founder, G.company) }, "Replay this seed"),
-    h("button", { class: "btn quiet", type: "button", onclick: () => { end.hidden = true; } }, "Look at the inbox"),
-  ));
-  end.replaceChildren(sheet);
+  if (G.round && !ui.seenRound) {
+    const r = G.round;
+    const lead = PROFILE_BY_ID[r.leadId];
+    const done = () => { ui.seenRound = true; save(); drawOverlay(); };
+    end.hidden = false;
+    end.replaceChildren(sheet(
+      h("div", { class: "end-k" }, `Day ${r.day} · seed round closed`),
+      h("h2", { id: "endtitle" }, `${lead?.org ?? "Your lead"} leads. ${moneyShort(r.amount)} at ${moneyShort(r.postMoney)} post-money.`),
+      h("p", { class: "end-big" }, "Your stake is worth ", h("b", null, moneyShort(r.stakeValue)), " on paper."),
+      ...capBar(r.capTable, lead?.first ?? "Lead"),
+      h("p", null, `The money is in the bank and the company goes on. What you do with ${moneyShort(r.amount)} is the next question: it buys time, and people, and every person you hire brings the day it runs out closer.`),
+      h("div", { class: "end-actions" }, h("button", { class: "btn primary", type: "button", onclick: done }, "Keep going")),
+    ));
+    return;
+  }
+  end.hidden = true;
+  end.replaceChildren();
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,27 +1190,28 @@ function drawSoft(): void {
 
 function drawAll(): void {
   $("app").dataset.view = ui.view;
-  if (!PROFILE_BY_ID[ui.sel]) ui.sel = "rosa";
-  if (ui.view === "thread" || wide()) markRead(G, ui.sel);
+  if (!PROFILE_BY_ID[ui.sel]) ui.sel = inboxIds()[0] ?? ORDER[0]!;
+  if ((ui.view === "thread" || wide()) && !ui.starting) markRead(G, ui.sel);
   drawRail();
   drawList();
   drawThread();
-  drawEnd();
+  drawOverlay();
 }
 
 function freshUi(): Partial<Ui> {
   return {
-    sel: "rosa", tab: "inbox", view: "list", drafts: {}, quote: {}, salary: {}, equity: {}, metrics: {}, intro: {}, query: "", ptype: "all",
-    find: { type: "customer", sub: "", city: "" }, fresh: [], confirm: null, counter: null, setup: false, setupArmed: false, company: false,
+    sel: "", tab: "inbox", view: "list", drafts: {}, quote: {}, salary: {}, equity: {}, metrics: {}, intro: {}, query: "", ptype: "all",
+    find: { type: "customer", sub: "", city: "" }, fresh: [], confirm: null, counter: null, company: false,
+    starting: false, world: "", worldNote: "", seenRound: false, jobArmed: false,
   };
 }
 
-function startRun(seed: number, founder?: string, company?: string): void {
-  setAside(G);
+function startRun(seed: number, founder?: string, company?: string, opts: NewGameOptions = {}): void {
+  if (!ui.starting || G.stats.sent > 0 || G.day > 1) setAside(G);
   runGen++;
   rewriteTried.clear();
-  G = newGame(seed, founder, company);
-  Object.assign(ui, freshUi(), { status: "Day 1: three emails are waiting." });
+  G = newGame(seed, founder, company, opts);
+  Object.assign(ui, freshUi(), { status: "Day 1: three emails are waiting.", help: 1 });
   composeFor = "";
   save();
   drawAll();
@@ -1069,7 +1229,7 @@ function restoreRun(index: number): void {
   rewriteTried.clear();
   G = pick.G;
   restoreWorld(G);
-  Object.assign(ui, freshUi(), { status: `Day ${G.day}. This run is back.` });
+  Object.assign(ui, freshUi(), { status: `Day ${G.day}. This run is back.`, seenRound: !!G.round });
   composeFor = "";
   save();
   drawAll();
@@ -1085,29 +1245,51 @@ async function connect(): Promise<void> {
     llm = "off";
   }
   drawRail();
+  drawStartState();
+}
+
+/** Runs saved by the previous version are carried forward once, so nothing is lost when the game changes. */
+function carryForward(): { G: GameState; ui: Partial<Ui> } | null {
+  if (!fetchStored<Earlier[]>(ARCHIVE_KEY)) {
+    const old = fetchStored<{ when: string; G: Record<string, unknown> }[]>(OLD_ARCHIVE_KEY);
+    const moved = (Array.isArray(old) ? old : []).map((e) => ({ when: e?.when, G: e ? migrateV2(e.G) : null })).filter((e): e is Earlier => !!e.G && validRun(e.G));
+    if (moved.length) store(ARCHIVE_KEY, moved.slice(0, 3));
+  }
+  const old = fetchStored<{ G: Record<string, unknown>; ui?: Partial<Ui> }>(OLD_SAVE_KEY);
+  const g = old ? migrateV2(old.G) : null;
+  return g && validRun(g) ? { G: g, ui: { ...(old!.ui ?? {}), seenRound: !!g.round } } : null;
 }
 
 export function start(data: { G?: GameState; ui?: Partial<Ui> }): void {
   const stored = fetchStored<{ G: GameState; ui: Partial<Ui> }>(SAVE_KEY);
-  const saved = data && validRun(data.G) ? { G: data.G, ui: data.ui ?? {} } : stored && validRun(stored.G) ? stored : null;
+  const current = data && validRun(data.G) ? { G: data.G, ui: data.ui ?? {} } : stored && validRun(stored.G) ? stored : null;
+  const carried = current || stored ? null : carryForward(); // a run from the previous version, opened here for the first time
+  const saved = current ?? carried;
   ui = {
     ...(freshUi() as Ui), coach: true, mode: "claude", counterValue: "", status: "Day 1: three emails are waiting.", help: 1,
+    form: { idea: "", company: "", founder: "", start: "side" },
   };
   if (saved) {
     G = saved.G;
     restoreWorld(G);
     const keep = saved.ui as Partial<Ui>;
-    for (const k of ["sel", "tab", "coach", "mode", "help"] as const) if (keep[k] !== undefined) (ui as unknown as Record<string, unknown>)[k] = keep[k];
+    for (const k of ["sel", "tab", "coach", "mode", "help", "seenRound"] as const) if (keep[k] !== undefined) (ui as unknown as Record<string, unknown>)[k] = keep[k];
     if (![0, 1, 2].includes(ui.help as number)) ui.help = 0;
     if (!["inbox", "people", "product"].includes(ui.tab)) ui.tab = "inbox";
+    ui.seenRound = ui.seenRound === true;
     ui.status = G.status === "playing" ? `Day ${G.day}. Welcome back.` : "";
+    save();
+    // The game has changed since that run began. Show what is new; the run is one click away on the same sheet.
+    if (carried) ui.starting = true;
   } else {
-    G = newGame(Math.floor(Math.random() * 90000) + 10000);
+    // nothing to come back to: the first thing to do is start a company
+    G = newGame(newSeed());
+    ui.starting = true;
   }
   drawAll();
   toLatest();
   void connect();
   const hot = (window as unknown as { claude?: { hot?: { snapshot?: (f: () => unknown) => void } } }).claude?.hot;
-  hot?.snapshot?.(() => ({ G, ui: { sel: ui.sel, tab: ui.tab, coach: ui.coach, mode: ui.mode, help: ui.help } }));
+  hot?.snapshot?.(() => (ui.starting && G.stats.sent === 0 && G.day <= 1 ? {} : { G, ui: keptUi() }));
   (window as unknown as Record<string, unknown>).__warmIntro = { state: () => G, quit: () => { quitRun(G); save(); drawAll(); } };
 }

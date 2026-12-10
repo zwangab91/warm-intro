@@ -4,9 +4,11 @@
 
 import { ORDER, PROFILE_BY_ID } from "../src/characters.ts";
 import {
-  acceptCard, counterCard, endDay, metricsSnapshot, newGame, openRole, pathsTo, processEmail, rapportPips, readContext,
+  acceptCard, quitJob, counterCard, endDay, metricsSnapshot, newGame, openRole, pathsTo, processEmail, rapportPips, readContext,
   sendEmail, setBuilding,
 } from "../src/engine.ts";
+import type { Market } from "../src/market.ts";
+import type { StartId } from "../src/types.ts";
 import { FEATURES } from "../src/product.ts";
 import { scriptedRead } from "../src/reader.ts";
 import { roundTo } from "../src/rng.ts";
@@ -365,19 +367,30 @@ export interface RunResult {
   shipped: number; q: number; intros: number; people: number;
 }
 
-export function runBot(name: string, seed: number, maxDays = 240): { result: RunResult; state: GameState } {
-  const s = newGame(seed);
+export interface RunOpts { market?: Market | null; start?: StartId; keepGoing?: boolean }
+
+/**
+ * Play one run. By default it stops when a seed round closes (the old finish line), so the numbers can
+ * be compared across versions; with keepGoing it plays on to maxDays, since nothing ends a run any more.
+ */
+export function runBot(name: string, seed: number, maxDays = 240, opts: RunOpts = {}): { result: RunResult; state: GameState } {
+  const s = newGame(seed, undefined, undefined, { market: opts.market, start: opts.start });
   const bot = makeBot(BOTS[name]!);
+  let closedDay = 0;
   while (s.status === "playing" && s.day < maxDays) {
+    // a founder with a job goes full time once there is something to go full time on
+    if (s.job && (sel.mrr(s) >= 800 || Object.values(s.cards).some((c) => c.status === "accepted"))) quitJob(s);
     bot.day(s);
     if (s.status !== "playing") break;
+    if (s.round && !closedDay) closedDay = s.day;
+    if (s.round && !opts.keepGoing) break;
     endDay(s);
   }
-  const e = s.ending;
+  const e = s.round;
   return {
     state: s,
     result: {
-      bot: name, seed, won: s.status === "won", day: s.day, reason: e?.reason ?? "timeout",
+      bot: name, seed, won: !!s.round, day: closedDay || s.day, reason: s.ending?.reason ?? (s.round ? "closed" : "timeout"),
       stake: e?.stakeValue ?? 0, post: e?.postMoney ?? 0, lead: e?.leadId ?? "",
       mrr: Math.round(sel.mrr(s)), hires: sel.hires(s).length,
       signed: sel.customers(s).filter((c) => c.stage === "signed").length,

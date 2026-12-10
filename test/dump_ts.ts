@@ -1,18 +1,39 @@
-// Writes a saved game that is paused on an open term sheet, for the browser check.
-import { writeFileSync } from "node:fs";
+// Writes saves at interesting moments, for the headless page check:
+//   node --import tsx test/dump_ts.ts <out-dir>
+import { mkdirSync, writeFileSync } from "node:fs";
 import { endDay, newGame } from "../src/engine.ts";
-import { BOTS, makeBot } from "./bots.ts";
-import { acceptCard } from "../src/engine.ts";
-const s = newGame(1000);
-const bot = makeBot({ ...BOTS.careful!, counter: false });
-let found = "";
-while (s.status === "playing" && s.day < 90) {
-  // accept SAFEs but stop before signing a term sheet
-  for (const c of Object.values(s.cards)) if (c.status === "open" && c.kind === "safe") acceptCard(s, c.id);
-  const ts = Object.values(s.cards).find((c) => c.kind === "termsheet" && c.status === "open");
-  if (ts) { found = ts.from; break; }
-  bot.day(s);
-  endDay(s);
+import { sanitizeMarket } from "../src/market.ts";
+import type { GameState } from "../src/types.ts";
+import { makeBot, BOTS } from "./bots.ts";
+import { STANDIN_ANSWER } from "./standin.ts";
+
+const dir = process.argv[2] ?? "/tmp/wi-states";
+mkdirSync(dir, { recursive: true });
+const put = (name: string, s: GameState) => writeFileSync(`${dir}/${name}.json`, JSON.stringify({ G: s, ui: {} }));
+
+// 1. a custom world on the day a term sheet is open and unsigned
+{
+  const s = newGame(1000, "Ada Lin", "Chairfill", { market: sanitizeMarket(STANDIN_ANSWER, "fills cancelled dental appointments") });
+  const bot = makeBot({ ...BOTS.careful!, counter: false });
+  const open = () => Object.values(s.cards).find((c) => c.kind === "termsheet" && c.status === "open");
+  let prev = JSON.stringify(s);
+  while (s.status === "playing" && s.day < 200 && !s.round) {
+    prev = JSON.stringify(s);
+    bot.day(s);
+    if (s.round) break;
+    endDay(s);
+    if (open()) { prev = JSON.stringify(s); break; }
+  }
+  const at: GameState = JSON.parse(prev);
+  const card = Object.values(at.cards).find((c) => c.kind === "termsheet" && c.status === "open");
+  if (!card) throw new Error("no open term sheet reached");
+  writeFileSync(`${dir}/termsheet.json`, JSON.stringify({ G: at, ui: { sel: card.from } }));
+  console.log("termsheet: day", at.day, "from", card.from, "cash", Math.round(at.cash));
 }
-writeFileSync("/tmp/ts_state.json", JSON.stringify({ G: s, ui: { sel: found, tab: "inbox", coach: true, mode: "claude", help: 0 } }));
-console.log("day", s.day, "term sheet from", found, "status", s.status);
+// 2. a company about to run out of money
+{
+  const s = newGame(7, "Ada Lin", "Chairfill", { market: sanitizeMarket(STANDIN_ANSWER, "fills cancelled dental appointments"), start: "savings" });
+  s.cash = 150;
+  put("broke", s);
+  console.log("broke: cash", s.cash);
+}

@@ -74,10 +74,20 @@ export function teamScore(s: GameState): number {
   return Math.min(1, t);
 }
 
-/** Paying accounts: the four named prospects once they pay, plus small self-serve cafés at about $40 each. */
+/** Paying accounts: everyone in a pilot or signed, plus small self-serve customers at about $40 each. */
 export function payingCustomers(s: GameState): number {
   const named = customers(s).filter((c) => c.stage === "pilot" || c.stage === "signed").length;
   return named + Math.round(s.selfServeMrr / 40);
+}
+
+/** How many customers one person on the team can look after properly. */
+export const CUSTOMERS_PER_PERSON = 15;
+/** Customers who are using the product now: pilots and signed. */
+export function accounts(s: GameState): number {
+  return customers(s).filter((c) => c.stage === "pilot" || c.stage === "signed").length;
+}
+export function capacity(s: GameState): number {
+  return CUSTOMERS_PER_PERSON * teamSize(s);
 }
 
 /** Reference strength other buyers care about. */
@@ -187,7 +197,7 @@ export function newId(s: GameState, prefix: string): string {
 export function capTable(s: GameState, lead?: { amount: number; postMoney: number }): CapTable {
   const teamPct = hires(s).reduce((a, c) => a + c.equityPct, 0) / 100;
   const founderPct = 1 - teamPct;
-  let angelPct = 0;
+  let angelPct = s.sold; // friends and family, if they put money in before day 1
   for (const card of Object.values(s.cards)) {
     if (card.kind === "safe" && card.status === "accepted") angelPct += card.amount / card.cap;
   }

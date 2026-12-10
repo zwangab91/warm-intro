@@ -5,11 +5,16 @@ import type {
   CandidateState, CharState, CharType, CustomerState, InvestorState, Topic,
 } from "./types.ts";
 import { type HasRng, randInt, randRange, roundTo } from "./rng.ts";
-import { buildGraph, CONCERN_FEATURE, generateWorld, type World, type WorldProfile } from "./world.ts";
+import { RESTAURANTS, type Market } from "./market.ts";
+import { buildGraph as buildGraph2, generateWorld as generateWorld2 } from "./legacy2.ts";
+import { buildGraph, CONCERN_FEATURE, generateWorld, type PersonKind, type World, type WorldProfile } from "./world.ts";
 
 export type CharacterProfile = WorldProfile;
 
-type Authored = Omit<WorldProfile, "voiceId" | "tags" | "city" | "knows" | "fitHint" | "personalLine">;
+type Authored = Omit<WorldProfile, "kind" | "voiceId" | "tags" | "city" | "knows" | "fitHint" | "personalLine">;
+const AUTHORED_KIND: Record<string, PersonKind> = {
+  margo: "angel", daniel: "seed", tessa: "multi", arjun: "engineer", chloe: "sales", sam: "designer", rosa: "small", antoine: "small", dee: "mid", bao: "large",
+};
 
 const AUTHORED: Authored[] = [
   {
@@ -123,19 +128,26 @@ export const PROFILES: CharacterProfile[] = [];
 export const PROFILE_BY_ID: Record<string, CharacterProfile> = {};
 export const ORDER: string[] = [];
 
-let world: World = { profiles: [], states: {} };
+let world: World = { profiles: [], states: {}, openers: [] };
+let withAuthored = true;
 
-/** Populate the starting world for a seed. The same seed always gives the same people and the same ties. */
-export function installWorld(seed: number): void {
-  world = generateWorld(seed);
-  const authored: CharacterProfile[] = AUTHORED.map((a) => {
+/**
+ * Populate the starting world for a seed and a market. The same pair always gives the same people
+ * and the same ties. The built-in restaurant market also has ten hand-written people in it; a
+ * market made from the player's own idea has nobody who was written in advance.
+ */
+export function installWorld(seed: number, market: Market = RESTAURANTS): string[] {
+  world = generateWorld(seed, market);
+  withAuthored = market.id === "restaurants";
+  const authored: CharacterProfile[] = !withAuthored ? [] : AUTHORED.map((a) => {
     const [tags, city, fitHint, personalLine] = AUTHORED_EXTRA[a.id]!;
-    return { ...a, voiceId: a.id, tags, city, knows: [], fitHint, personalLine };
+    return { ...a, kind: AUTHORED_KIND[a.id]!, voiceId: a.id, tags, city, knows: [], fitHint, personalLine };
   });
   const all = [...authored, ...world.profiles];
   buildGraph(seed, all);
   const by = Object.fromEntries(all.map((p) => [p.id, p]));
   const tie = (a: string, b: string) => {
+    if (!by[a] || !by[b]) return;
     if (!by[a]!.knows.includes(b)) by[a]!.knows.push(b);
     if (!by[b]!.knows.includes(a)) by[b]!.knows.push(a);
   };
@@ -148,10 +160,47 @@ export function installWorld(seed: number): void {
   ORDER.push(...all.map((p) => p.id));
   for (const k of Object.keys(PROFILE_BY_ID)) delete PROFILE_BY_ID[k];
   Object.assign(PROFILE_BY_ID, by);
+  return withAuthored ? ["rosa", "margo", "arjun"] : world.openers;
 }
 installWorld(1);
 
-/** Add people who were found during play (or restored from a save) to the world. */
+/** Make the world exactly these people. Used when a saved run is opened. */
+export function setPeople(list: CharacterProfile[]): void {
+  PROFILES.length = 0;
+  ORDER.length = 0;
+  for (const k of Object.keys(PROFILE_BY_ID)) delete PROFILE_BY_ID[k];
+  withAuthored = list.some((p) => p.id === "margo");
+  registerPeople(list);
+}
+
+const KIND_BY_TAG: Record<string, PersonKind> = {
+  Independent: "small", Group: "mid", Chain: "large", Angel: "angel", "Seed fund": "seed", "Multi-stage fund": "multi",
+  Engineer: "engineer", Sales: "sales", Designer: "designer",
+};
+/** People saved by the previous version carry no kind; their first tag says what they are. */
+export function kindOf(p: { id: string; type: CharType; tags: string[] }): PersonKind {
+  return AUTHORED_KIND[p.id] ?? KIND_BY_TAG[(p.tags[0] ?? "").split(",")[0]!] ?? (p.type === "customer" ? "small" : p.type === "investor" ? "seed" : "engineer");
+}
+
+/** The starting cast exactly as the previous version made it for this seed. */
+export function legacyPeople(seed: number): CharacterProfile[] {
+  const w = generateWorld2(seed);
+  const authored = AUTHORED.map((a) => {
+    const [tags, city, fitHint, personalLine] = AUTHORED_EXTRA[a.id]!;
+    return { ...a, voiceId: a.id, tags, city, knows: [] as string[], fitHint, personalLine };
+  });
+  const all = [...authored, ...w.profiles] as CharacterProfile[];
+  buildGraph2(seed, all);
+  const by = Object.fromEntries(all.map((p) => [p.id, p]));
+  for (const [a, b] of [["margo", "daniel"], ["daniel", "tessa"], ["rosa", "chloe"]] as const) {
+    if (!by[a]!.knows.includes(b)) by[a]!.knows.push(b);
+    if (!by[b]!.knows.includes(a)) by[b]!.knows.push(a);
+  }
+  for (const p of all) p.kind = kindOf(p);
+  return all;
+}
+
+/** Add people who were found during play to the world. */
 export function registerPeople(list: CharacterProfile[]): void {
   for (const p of list) {
     if (!PROFILE_BY_ID[p.id]) {
@@ -235,6 +284,7 @@ export function rollCharacters(s: HasRng): Record<string, CharState> {
   const bao = cus("bao", 40, [2, 4], [0.6, 0.8], [2000, 2800], "security", 0.55, [14, 18], 0.6, 1.5);
 
   const generated: Record<string, CharState> = JSON.parse(JSON.stringify(world.states));
+  if (!withAuthored) return generated;
   return { margo, daniel, tessa, arjun, chloe, sam, rosa, antoine, dee, bao, ...generated };
 }
 

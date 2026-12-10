@@ -1,6 +1,7 @@
 // What can be built. Build time comes from the hours you do not spend on email and meetings,
 // plus whatever your engineers add. Customers care about specific things on this list.
 
+import { marketOf, type Market } from "./market.ts";
 import type { FeatureId, Topic } from "./types.ts";
 
 export interface Feature {
@@ -18,6 +19,11 @@ export const FEATURES: Record<FeatureId, Feature> = {
   multi: { name: "Multi-location roll-up", cost: 22, topic: null, blurb: "One view across locations. Groups and chains will not try the product without it.", ask: "a multi-location view" },
   security: { name: "Security pack", cost: 18, topic: "security", blurb: "Access controls, encryption and a completed security questionnaire.", ask: "a completed security review" },
 };
+
+/** A feature as this world names it. What it costs and which concern it settles never change. */
+export function feat(s: { market: Market | null }, id: FeatureId): Feature {
+  return { ...FEATURES[id], ...marketOf(s).features[id] };
+}
 
 /** Product quality gained per build point spent on polish. */
 export const POLISH_PER_POINT = 0.0025;

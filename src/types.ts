@@ -1,6 +1,8 @@
 // Shared types for Warm Intro: an open world of people, a product you build, and one seed round.
 // Everything in GameState is plain JSON so a run can be saved, resumed and replayed.
 
+import type { Market } from "./market.ts";
+
 export type CharType = "investor" | "candidate" | "customer";
 export type Tone = "warm" | "neutral" | "pushy" | "hostile";
 
@@ -83,7 +85,7 @@ export type Intent =
   // customers
   | "cus_question" | "cus_not_fit" | "cus_not_now" | "cus_no_change" | "cus_price_counter" | "cus_price_too_high"
   | "cus_need_quote" | "cus_pilot_start" | "cus_pilot_issue" | "cus_issue_thanks" | "cus_signed"
-  | "cus_pilot_extend" | "cus_pilot_failed" | "cus_ack" | "cus_inbound"
+  | "cus_pilot_extend" | "cus_pilot_failed" | "cus_ack" | "cus_inbound" | "cus_churned"
   // candidates
   | "can_question" | "can_ready" | "can_lukewarm" | "can_counter" | "can_accept" | "can_decline_low"
   | "can_decline_runway" | "can_deadline_warning" | "can_gone" | "can_ack" | "can_apply"
@@ -96,7 +98,7 @@ export type Reason =
   | "needs_references" | "price_high" | "salary_low" | "equity_low" | "runway_short" | "caught_lie"
   | "nagging" | "injection" | "hostile" | "no_change" | "concern_open" | "other_offer" | "competitive"
   | "issue_unanswered" | "pilots_unproven" | "missing_feature" | "broken_promise" | "no_rapport"
-  | "favors_spent" | "no_point";
+  | "favors_spent" | "no_point" | "part_time";
 
 /** Numbers and short strings a reply is allowed to state. The writer may not state any other figure. */
 export type Facts = Record<string, number | string>;
@@ -150,6 +152,7 @@ export type SimEvent =
   | { id: string; type: "meeting"; day: number; charId: string }
   | { id: string; type: "wire"; day: number; charId: string; amount: number }
   | { id: string; type: "pilot_convert"; day: number; charId: string }
+  | { id: string; type: "renewal"; day: number; charId: string }
   | { id: string; type: "pilot_issue"; day: number; charId: string }
   | { id: string; type: "deadline_warning"; day: number; charId: string }
   | { id: string; type: "deadline"; day: number; charId: string }
@@ -257,9 +260,21 @@ export interface CapTable {
   lead: number;
 }
 
+/** A closed funding round. Closing one is a milestone, not the end of the run. */
+export interface Round {
+  day: number;
+  leadId: string;
+  amount: number;
+  postMoney: number;
+  capTable: CapTable;
+  stakeValue: number; // founder's paper stake at the round price
+}
+
+export type StartId = "side" | "savings" | "funded" | "employed";
+
 export interface Ending {
   kind: "won" | "lost";
-  reason: "closed" | "cash" | "quit" | "time" | "investors";
+  reason: "closed" | "cash" | "quit";
   day: number;
   leadId?: string;
   amount?: number;
@@ -272,7 +287,7 @@ export interface Ending {
 }
 
 export interface GameState {
-  v: 2;
+  v: 3;
   seed: number;
   rng: number;
   day: number;
@@ -292,8 +307,15 @@ export interface GameState {
   building: FeatureId | "polish"; // where build time goes
   openRoles: CandidateRole[];
   inbound: number; // leads that have written in by themselves
-  searches: number; // how many times the player has gone looking for new people
-  found: FoundPerson[]; // people who did not exist until the player looked for them
+  market: Market | null; // the world this company sells into; null means the built-in restaurant market
+  start: StartId; // how the founder began
+  job: boolean; // still employed elsewhere: fewer blocks, lower burn
+  blocksBase: number;
+  sold: number; // share of the company sold before day 1 (friends and family)
+  round: Round | null;
+  milestones: { day: number; key: string; text: string }[];
+  searches: number; // how many times new people have been made: by the player looking, or by the world sending someone
+  people: Person[]; // everyone in this world, stored so a save never depends on how people are generated
   chars: Record<string, CharState>;
   threads: Record<string, Message[]>;
   events: SimEvent[];
@@ -303,9 +325,10 @@ export interface GameState {
   stats: { sent: number; liesCaught: number; injections: number };
 }
 
-/** The public side of someone found by searching. Stored in the save so they stay who they are. */
-export interface FoundPerson {
-  id: string; type: CharType; name: string; first: string; role: string; org: string; about: string; hooks: string[];
+/** The public side of a person. Stored in the save so they stay who they are. */
+export interface Person {
+  id: string; type: CharType; kind: "small" | "mid" | "large" | "angel" | "seed" | "multi" | "engineer" | "sales" | "designer";
+  name: string; first: string; role: string; org: string; about: string; hooks: string[];
   voice: string; signoff: string; voiceId: string; tags: string[]; city: string; knows: string[]; fitHint: 0 | 1 | 2; personalLine: string;
 }
 

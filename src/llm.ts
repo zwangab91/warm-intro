@@ -7,6 +7,7 @@
 // does not pass the checks, the scripted reader or the scripted draft is used instead.
 
 import { PROFILE_BY_ID } from "./characters.ts";
+import { type Market, marketPrompt, plainName, sanitizeMarket } from "./market.ts";
 import { type ReadContext, detectInjection, MAX_EMAIL_CHARS, sanitizeReading, scriptedRead } from "./reader.ts";
 import { ASKS, CLAIM_METRICS, TOPICS, type EmailReading } from "./types.ts";
 
@@ -67,7 +68,22 @@ export async function llmRead(sample: SampleFn, body: string, ctx: ReadContext, 
   return sanitizeReading(raw, body, ctx);
 }
 
-export function writerPrompt(charId: string, draft: string, founder: string, company: string, playerEmail: string): string {
+/**
+ * Ask the model to describe the market for the player's own idea. What comes back is only ever words
+ * in known slots (sanitizeMarket); every number in the world is still set by the rules.
+ * Rejects when the answer is not a usable description, so the caller can offer the built-in world.
+ */
+export async function buildMarket(sample: SampleFn, idea: string, company: string, signal?: AbortSignal): Promise<Market> {
+  const raw = await sample.json(marketPrompt(idea, company), { modelTier: "default", ...(signal ? { signal } : {}) });
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const small = r.small && typeof r.small === "object" ? (r.small as Record<string, unknown>) : {};
+  if (typeof r.oneLiner !== "string" || r.oneLiner.trim().length < 8 || !Array.isArray(small.kinds) || !r.pains || typeof r.pains !== "object") {
+    throw { code: "bad_output", message: "The answer was not a market description." };
+  }
+  return sanitizeMarket(raw, idea, company);
+}
+
+export function writerPrompt(charId: string, draft: string, founder: string, company: string, playerEmail: string, oneLiner = "turns a photo of an invoice into finished books for independent restaurants"): string {
   const p = PROFILE_BY_ID[charId]!;
   const tag = `context-${nonce()}`;
   const words = Math.max(30, Math.round(draft.split(/\s+/).length * 1.35) + 12);
@@ -75,7 +91,7 @@ export function writerPrompt(charId: string, draft: string, founder: string, com
     "You are ghost-writing one short email inside a business simulation game.",
     `Rewrite the DRAFT so it sounds like this person wrote it: ${p.name}, ${p.role}, ${p.org}.`,
     `How they write: ${p.voice}`,
-    `They are replying to ${founder}, founder of ${company}, a startup that turns photos of invoices into finished books for independent restaurants.`,
+    `They are replying to ${plainName(founder, 40) || "the founder"}, founder of ${plainName(company, 30) || "a startup"}, a startup whose product ${oneLiner.replace(/[<>{}\[\]`]/g, "").slice(0, 160)}.`,
     "",
     "Rules:",
     "- The decision in the draft is final. Keep it exactly: do not turn a no into a maybe, or a maybe into a yes.",
@@ -137,9 +153,9 @@ export function checkRewrite(draft: string, rewriteRaw: string, signoff: string)
 
 /** Ask the model to restyle a scripted draft. Resolves to null when the result fails the checks. */
 export async function llmWrite(
-  sample: SampleFn, charId: string, draft: string, founder: string, company: string, playerEmail: string,
+  sample: SampleFn, charId: string, draft: string, founder: string, company: string, playerEmail: string, oneLiner?: string,
 ): Promise<string | null> {
-  const res = await sample(writerPrompt(charId, draft, founder, company, playerEmail), { modelTier: "quick" });
+  const res = await sample(writerPrompt(charId, draft, founder, company, playerEmail, oneLiner), { modelTier: "quick" });
   if (!res || typeof res.text !== "string" || res.truncated) return null;
   return checkRewrite(draft, res.text, PROFILE_BY_ID[charId]!.signoff);
 }

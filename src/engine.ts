@@ -1,8 +1,9 @@
 // The simulation kernel: state transitions only. No DOM, no network, no model calls.
 // Given the same seed and the same readings, a run replays exactly.
 
-import { generateWorld, installWorld, ORDER, PROFILE_BY_ID, PROFILES, registerPeople, rollCharacters } from "./characters.ts";
-import { BLOCKS_PER_DAY, FEATURES, POLISH_PER_POINT } from "./product.ts";
+import { generateWorld, installWorld, kindOf, legacyPeople, ORDER, PROFILE_BY_ID, PROFILES, registerPeople, rollCharacters, setPeople } from "./characters.ts";
+import { marketOf, validMarket, type Market } from "./market.ts";
+import { BLOCKS_PER_DAY, feat, FEATURES, POLISH_PER_POINT } from "./product.ts";
 import { MAX_EMAIL_CHARS } from "./reader.ts";
 import { clamp, hashNoise } from "./rng.ts";
 import { type ReadContext } from "./reader.ts";
@@ -10,59 +11,83 @@ import { canAskIntro, counterTermSheet, decide, lieAtClosing, meetingOutcome, op
 import * as sel from "./selectors.ts";
 import type {
   Attachment, CandidateRole, CandidateState, Card, CharState, CustomerState, DayReport, EmailReading, Ending, FeatureId,
-  GameState, InvestorState, Message, ReplySpec, SimEvent,
+  GameState, InvestorState, Message, ReplySpec, SimEvent, StartId,
 } from "./types.ts";
 import { money, moneyShort, openingEmails, scriptedReply } from "./writer.ts";
 
-export const START = {
-  cash: 28_000,
-  baseBurn: 8_000, // you, rent, servers
-  selfServeMrr: 480, // a dozen small cafés on the $40 plan
-  productQ: 0.3,
-  focus: BLOCKS_PER_DAY, // time blocks in a day
-};
-
-/** The run ends here if the round has not closed. */
-export const HORIZON = 90;
+/** Where a founder can begin. Nothing here is a goal; each is a different first month. */
+export interface StartPreset {
+  id: StartId; name: string; blurb: string;
+  cash: number; baseBurn: number; mrr: number; q: number; blocks: number; job: boolean; sold: number;
+}
+export const FULL_TIME_BURN = 8_000; // you, rent, servers
+export const STARTS: StartPreset[] = [
+  { id: "side", name: "A side project that caught on", blurb: "A working first version and a dozen small customers paying $40 a month. $28,000 in the bank.",
+    cash: 28_000, baseBurn: FULL_TIME_BURN, mrr: 480, q: 0.3, blocks: BLOCKS_PER_DAY, job: false, sold: 0 },
+  { id: "savings", name: "Quit to build it", blurb: "A rough prototype, no customers, and $45,000 of your own savings.",
+    cash: 45_000, baseBurn: 7_000, mrr: 0, q: 0.18, blocks: BLOCKS_PER_DAY, job: false, sold: 0 },
+  { id: "funded", name: "Friends-and-family money", blurb: "$150,000 from people who believe in you, for 3% of the company. Nothing is built yet.",
+    cash: 150_000, baseBurn: 9_000, mrr: 0, q: 0.08, blocks: BLOCKS_PER_DAY, job: false, sold: 0.03 },
+  { id: "employed", name: "Nights and weekends", blurb: "You still have a job: two blocks a day, almost no costs, $20,000 saved. Quit when you are ready.",
+    cash: 20_000, baseBurn: 1_500, mrr: 0, q: 0.12, blocks: 2, job: true, sold: 0 },
+];
+export const START = STARTS[0]!;
 
 export const ROLE_LABEL: Record<CandidateState["role"], string> = {
   engineer: "founding engineer", sales: "head of sales", designer: "product designer",
 };
 
-export function newGame(seed: number, founder = "Jordan Avery", company = "Ladle"): GameState {
-  installWorld(seed >>> 0);
+export interface NewGameOptions {
+  market?: Market | null; // the world made from the player's own idea; leave out for the built-in one
+  start?: StartId;
+}
+
+export function newGame(seed: number, founder = "Jordan Avery", company = "", opts: NewGameOptions = {}): GameState {
+  const market = opts.market && validMarket(opts.market) ? opts.market : null;
+  const start = STARTS.find((x) => x.id === opts.start) ?? START;
   const s: GameState = {
-    v: 2, seed: seed >>> 0, rng: (seed >>> 0) ^ 0x9e3779b9, day: 1, status: "playing", ending: null,
-    founder: founder.trim().slice(0, 40) || "Jordan Avery", company: company.trim().slice(0, 30) || "Ladle",
-    cash: START.cash, baseBurn: START.baseBurn, selfServeMrr: START.selfServeMrr, productQ: START.productQ,
-    mrrHistory: [], focus: START.focus, focusMax: START.focus, meetingToday: false,
+    v: 3, seed: seed >>> 0, rng: (seed >>> 0) ^ 0x9e3779b9, day: 1, status: "playing", ending: null,
+    founder: founder.trim().slice(0, 40) || "Jordan Avery", company: company.trim().slice(0, 30) || (market ? "Untitled Co" : "Ladle"),
+    cash: start.cash, baseBurn: start.baseBurn, selfServeMrr: start.mrr, productQ: start.q,
+    mrrHistory: [], focus: start.blocks, focusMax: start.blocks, meetingToday: false,
     features: {
       setup: { done: 0, shipped: false }, review: { done: 0, shipped: false }, export: { done: 0, shipped: false },
       multi: { done: 0, shipped: false }, security: { done: 0, shipped: false },
     },
-    building: "polish", openRoles: [], inbound: 0, searches: 0, found: [],
+    building: "polish", openRoles: [], inbound: 0,
+    market, start: start.id, job: start.job, blocksBase: start.blocks, sold: start.sold, round: null, milestones: [],
+    searches: 0, people: [],
     chars: {}, threads: {}, events: [], cards: {}, nextId: 0, journal: [],
     stats: { sent: 0, liesCaught: 0, injections: 0 },
   };
+  const openers = installWorld(s.seed, marketOf(s));
+  s.people = [...PROFILES];
   s.chars = rollCharacters(s);
   for (const id of ORDER) s.threads[id] = [];
 
-  // Three people have already written. Each is waiting on one question.
-  const rosa = s.chars.rosa as CustomerState;
-  rosa.stage = "interested";
-  rosa.pending = "price";
-  const margo = s.chars.margo as InvestorState;
-  margo.stage = "engaged";
-  margo.pending = "traction";
-  const arjun = s.chars.arjun as CandidateState;
-  arjun.stage = "talking";
-  arjun.pending = "runway";
-  rosa.warm = margo.warm = arjun.warm = "inbound";
-  const intents = { rosa: "cus_question", margo: "inv_question", arjun: "can_question" } as const;
-  for (const o of openingEmails(s)) {
-    s.threads[o.charId]!.push({
-      id: sel.newId(s, "m"), day: 1, from: "them", body: o.body, unread: true,
-      meta: { intent: intents[o.charId as keyof typeof intents], reasons: [], facts: {} },
+  // Three people have already written: a buyer, an angel and an engineer. Each is waiting on one question.
+  // the hand-written openers talk about a product people already use, so they belong to that start only
+  const written = new Map(market || start.id !== "side" ? [] : openingEmails(s).map((o) => [o.charId, o.body]));
+  for (const id of openers) {
+    const c = s.chars[id]!;
+    c.warm = "inbound";
+    let spec: ReplySpec;
+    if (c.type === "customer") {
+      c.stage = "interested";
+      c.pending = "price";
+      spec = { intent: written.has(id) ? "cus_question" : "cus_inbound", reasons: [], facts: {}, effects: [], delay: 0 };
+    } else if (c.type === "investor") {
+      c.stage = "engaged";
+      c.pending = "traction";
+      spec = { intent: written.has(id) ? "inv_question" : "inv_inbound", reasons: [], facts: {}, effects: [], delay: 0 };
+    } else {
+      c.stage = "talking";
+      c.pending = c.question;
+      spec = { intent: written.has(id) ? "can_question" : "can_apply", reasons: [], facts: { topic: c.question }, effects: [], delay: 0 };
+    }
+    s.threads[id]!.push({
+      id: sel.newId(s, "m"), day: 1, from: "them", body: written.get(id) ?? scriptedReply(s, id, spec, true), unread: true,
+      meta: { intent: spec.intent, reasons: [], facts: spec.facts },
     });
   }
   for (const c of sel.candidates(s)) {
@@ -72,8 +97,39 @@ export function newGame(seed: number, founder = "Jordan Avery", company = "Ladle
     }
   }
   s.mrrHistory.push(sel.mrr(s));
-  note(s, `You have ${money(s.cash)} in the bank, three emails waiting, and ${ORDER.length - 3} people out there who have never heard of you.`);
+  note(s, `You have ${money(s.cash)} in the bank, ${openers.length} emails waiting, and ${ORDER.length - openers.length} people out there who have never heard of you.`);
   return s;
+}
+
+/**
+ * Open a run saved by the previous version. Its people are rebuilt once, the way that version made
+ * them, and stored; from then on the save stands on its own. The 90-day deadline it had is gone.
+ */
+export function migrateV2(old: Record<string, unknown>): GameState | null {
+  try {
+    const o = old as unknown as Omit<GameState, "v"> & { found?: GameState["people"]; v: number };
+    if (!o || o.v !== 2 || !o.chars || !o.threads || !o.features) return null;
+    const found = (Array.isArray(o.found) ? o.found : []).map((p) => ({ ...p, kind: kindOf(p) }));
+    const s = { ...(JSON.parse(JSON.stringify(o)) as GameState), v: 3 as const };
+    delete (s as { found?: unknown }).found;
+    s.people = [...legacyPeople(o.seed >>> 0), ...found];
+    Object.assign(s, { market: null, start: "side", job: false, blocksBase: BLOCKS_PER_DAY, sold: 0, round: null, milestones: [] });
+    if (s.ending && !["cash", "quit", "closed"].includes(s.ending.reason)) {
+      // it ended on the old deadline, which no longer exists: the company is still alive
+      s.status = "playing";
+      s.ending = null;
+    }
+    if (s.ending && s.ending.kind === "won" && s.ending.leadId) {
+      const e = s.ending;
+      s.round = { day: e.day, leadId: e.leadId!, amount: e.amount ?? 0, postMoney: e.postMoney ?? 0, capTable: e.capTable!, stakeValue: e.stakeValue ?? 0 };
+      s.status = "playing";
+      s.ending = null;
+    }
+    if (!s.people.every((p) => s.chars[p.id]) ) return null;
+    return s;
+  } catch {
+    return null;
+  }
 }
 
 function note(s: GameState, text: string): void {
@@ -125,7 +181,7 @@ export function sendEmail(s: GameState, charId: string, body: string, attachment
       : `Would you be willing to introduce me to ${PROFILE_BY_ID[attachment.targetId]?.name ?? "them"}?`;
   }
   if (!text) return { ok: false, error: "Write something first." };
-  if (s.focus <= 0) return { ok: false, error: "You have no emails left today. End the day to get more." };
+  if (s.focus <= 0) return { ok: false, error: "You have no time left today. End the day to get more." };
   if (c.type === "candidate" && c.stage === "hired") return { ok: false, error: `${p.first} already works with you.` };
 
   let att: Attachment | undefined;
@@ -236,6 +292,12 @@ const OPENERS = new Set(["cus_inbound", "inv_inbound", "can_apply"]);
 function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | undefined, report: DayReport): Message | null {
   if (c.blocked && spec.intent !== "any_offended") return null;
   if (OPENERS.has(spec.intent) && c.stage !== "cold") return null; // the conversation already started another way
+  if (s.round && c.type === "investor" && c.stage !== "committed" && spec.effects.some((e) => e.t === "card" || e.t === "meeting")) {
+    // the round is closed: an offer or a meeting that was still on its way is called off
+    systemLine(s, c.id, `${PROFILE_BY_ID[c.id]!.first} heard the round had closed and stood down.`);
+    if (c.stage !== "passed") c.stage = "engaged";
+    return null;
+  }
   const p = PROFILE_BY_ID[c.id]!;
   const msg: Message = {
     id: sel.newId(s, "m"), day: s.day, from: "them", body: "", unread: true,
@@ -274,6 +336,7 @@ function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | und
         cand.stage = "hired";
         cand.hiredDay = s.day;
         if (cand.role === "designer") s.productQ = Math.min(0.92, s.productQ + 0.04);
+        s.openRoles = s.openRoles.filter((r) => r !== cand.role); // filled; it can be posted again later
         note(s, `${p.first} joined as ${ROLE_LABEL[cand.role]} at ${money(cand.salary)} and ${cand.equityPct}%.`);
         break;
       }
@@ -337,7 +400,11 @@ function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | und
     }
   }
   // side effects that belong to particular replies
-  if (spec.intent === "cus_signed") note(s, `${p.first} signed at ${money((c as CustomerState).price)} a month.`);
+  if (spec.intent === "cus_signed") {
+    note(s, `${p.first} signed at ${money((c as CustomerState).price)} a month.`);
+    s.events.push({ id: sel.newId(s, "e"), type: "renewal", day: s.day + 30, charId: c.id });
+  }
+  if (spec.intent === "cus_churned") note(s, `${p.first} at ${p.org} cancelled.`);
   if (spec.intent === "cus_pilot_failed") note(s, `${p.first} ended the pilot.`);
   if (spec.intent === "cus_pilot_issue") (c as CustomerState).issueOpen = true;
   if (spec.intent === "can_gone") note(s, `${p.first} took another job.`);
@@ -382,11 +449,16 @@ function runEvent(s: GameState, ev: SimEvent, report: DayReport): void {
     case "meeting": {
       const c = s.chars[ev.charId] as InvestorState;
       if (c.stage !== "meeting_set" || c.blocked) return;
+      if (s.round) {
+        c.stage = "engaged";
+        systemLine(s, c.id, `The meeting with ${PROFILE_BY_ID[c.id]!.first} was called off: the round has closed.`);
+        return;
+      }
       c.stage = "met";
       s.meetingToday = true;
       const p = PROFILE_BY_ID[c.id]!;
-      systemLine(s, c.id, `You met ${p.first} for ${c.id === "tessa" ? 20 : c.id === "margo" ? 30 : 45} minutes.`);
-      report.notes.push(`You met ${p.first} today. That took one of your emails.`);
+      systemLine(s, c.id, `You met ${p.first} for ${p.voiceId === "tessa" ? 20 : p.voiceId === "margo" ? 30 : 45} minutes.`);
+      report.notes.push(`You met ${p.first} today. That took one of your blocks.`);
       const spec = meetingOutcome(s, c);
       c.pendingReplyId = schedule(s, c.id, spec, true).id;
       return;
@@ -427,6 +499,27 @@ function runEvent(s: GameState, ev: SimEvent, report: DayReport): void {
         c.extended = true;
         s.events.push({ id: sel.newId(s, "e"), type: "pilot_convert", day: s.day + 10, charId: c.id });
       }
+      return;
+    }
+    case "renewal": {
+      // Every month a signed customer decides again. A better product keeps them; a gap they are waiting on loses them.
+      const c = s.chars[ev.charId] as CustomerState;
+      if (c.stage !== "signed") return;
+      const gap = c.needs.find((f) => !s.features[f].shipped);
+      // a team looking after more customers than it can loses some of them
+      const stretched = Math.max(0, sel.accounts(s) / sel.capacity(s) - 1);
+      const leave = clamp(0.11 - 0.13 * s.productQ + (gap ? 0.08 : 0) - (c.trust >= 60 ? 0.02 : 0) + Math.min(0.25, 0.15 * stretched), 0.01, 0.45);
+      if (hashNoise(s.seed, `${c.id}:renew:${s.day}`) < leave) {
+        const spec: ReplySpec = {
+          intent: "cus_churned", reasons: gap ? ["missing_feature"] : ["product_immature"], facts: gap ? { feature: feat(s, gap).ask } : {},
+          effects: [{ t: "stage", stage: "lost" }], delay: 0,
+        };
+        if (c.blocked) c.stage = "lost";
+        else deliver(s, c, spec, undefined, report);
+        report.notes.push(`${PROFILE_BY_ID[c.id]!.name} cancelled.${stretched > 0.2 && !gap ? " Your team is looking after more customers than it can." : ""}`);
+        return;
+      }
+      s.events.push({ id: sel.newId(s, "e"), type: "renewal", day: s.day + 30, charId: c.id });
       return;
     }
     case "deadline_warning": {
@@ -495,7 +588,12 @@ export function endDay(s: GameState, readPending?: (charId: string, body: string
   const designer = sel.hasRole(s, "designer");
   const organic = ((0.02 + 0.1 * s.productQ) / 30) * (designer ? 1.3 : 1) * (s.features.setup.shipped ? 1.5 : 1);
   s.selfServeMrr *= 1 + organic;
-  s.focusMax = START.focus + (sel.hasRole(s, "sales") ? 1 : 0);
+  if (s.selfServeMrr < 40 && s.productQ >= 0.28 && hashNoise(s.seed, `selfserve:${s.day}`) < 0.1 + (s.features.setup.shipped ? 0.1 : 0)) {
+    // the first few small customers find the product by themselves
+    s.selfServeMrr += 40;
+    if (s.selfServeMrr < 80) note(s, "Someone you have never spoken to signed up and paid $40.");
+  }
+  s.focusMax = s.blocksBase + (sel.hasRole(s, "sales") ? 1 : 0);
   s.meetingToday = false;
   inbound(s, report);
 
@@ -512,25 +610,65 @@ export function endDay(s: GameState, readPending?: (charId: string, body: string
   if (s.mrrHistory.length > 120) s.mrrHistory.shift();
   s.focus = Math.max(0, s.focusMax - (s.meetingToday ? 1 : 0));
 
+  // Nothing ends a company except running out of money, or the founder walking away.
   if (s.status === "playing" && s.cash <= 0) {
     s.cash = 0;
     note(s, "The bank account hit zero.");
     finish(s, { kind: "lost", reason: "cash", ...baseEnding(s) });
-  } else if (s.status === "playing" && !leadStillPossible(s)) {
-    note(s, "Every investor who could lead the round has passed.");
-    finish(s, { kind: "lost", reason: "investors", ...baseEnding(s) });
-  } else if (s.status === "playing" && s.day > HORIZON) {
-    note(s, `Day ${HORIZON} came and went without a lead investor.`);
-    finish(s, { kind: "lost", reason: "time", ...baseEnding(s) });
   }
+  if (s.status === "playing") checkMilestones(s, report);
   report.ended = s.status !== "playing";
   return report;
 }
 
-/** False once every lead investor is out for good and nothing from them is still in the mail. */
-export function leadStillPossible(s: GameState): boolean {
-  return sel.investors(s).some((c) => c.lead && c.stage !== "passed" && !c.blocked) ||
-    s.events.some((e) => e.type === "reply" && (s.chars[e.charId] as InvestorState).lead === true);
+const MRR_MARKS = [1_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000];
+
+/** Things worth remembering. None of them is required, and none of them ends anything. */
+export function checkMilestones(s: GameState, report?: DayReport): void {
+  const have = new Set(s.milestones.map((m) => m.key));
+  const mark = (key: string, text: string) => {
+    if (have.has(key)) return;
+    have.add(key);
+    s.milestones.push({ day: s.day, key, text });
+    note(s, `Milestone: ${text}`);
+    report?.notes.push(`Milestone: ${text}`);
+  };
+  const cus = sel.customers(s);
+  const signed = cus.filter((c) => c.stage === "signed");
+  const mrr = sel.mrr(s);
+  if (STARTS.find((x) => x.id === s.start)!.q < 0.3 && s.productQ >= 0.3) mark("usable", "The product is good enough to put in front of a customer.");
+  if (s.selfServeMrr >= 40 && STARTS.find((x) => x.id === s.start)!.mrr === 0) mark("first_dollar", "First revenue.");
+  if (cus.some((c) => c.stage === "pilot" || c.stage === "signed")) mark("pilot", "First pilot started.");
+  if (signed.length >= 1) mark("customer", "First signed customer.");
+  if (signed.length >= 10) mark("customers10", "Ten signed customers.");
+  if (signed.length >= 25) mark("customers25", "Twenty-five signed customers.");
+  if (signed.some((c) => c.segment === "chain")) mark("large", `First ${marketOf(s).large.label.toLowerCase()} customer signed.`);
+  if (FEATURE_IDS_ALL.some((f) => s.features[f].shipped)) mark("feature", "First feature shipped.");
+  if (FEATURE_IDS_ALL.every((f) => s.features[f].shipped)) mark("features", "Every planned feature has shipped.");
+  if (sel.hires(s).length >= 1) mark("hire", "First hire.");
+  if (sel.teamSize(s) >= 5) mark("team5", "A team of five.");
+  if (!s.job && s.start === "employed") mark("fulltime", "You quit your job to do this full time.");
+  if (Object.values(s.cards).some((c) => c.kind === "safe" && c.status === "accepted")) mark("angel", "First outside money.");
+  if (s.round) mark("seed", `Seed round closed: ${moneyShort(s.round.amount)} at ${moneyShort(s.round.postMoney)} post-money.`);
+  for (const m of MRR_MARKS) if (mrr >= m) mark(`mrr${m}`, `Monthly revenue passed ${moneyShort(m)}.`);
+  if (mrr > 0 && mrr >= sel.burn(s) && s.day > 1) mark("alive", "Default alive: revenue covers costs.");
+  if (s.day >= 365) mark("year1", "One year in.");
+  if (s.day >= 730) mark("year2", "Two years in.");
+}
+const FEATURE_IDS_ALL: FeatureId[] = ["setup", "review", "export", "multi", "security"];
+
+/** Leave the day job: a full day to work with, and your living costs land on the company. */
+export function quitJob(s: GameState): ActionResult {
+  if (s.status !== "playing") return { ok: false, error: "This run is over." };
+  if (!s.job) return { ok: false, error: "You already work on this full time." };
+  s.job = false;
+  s.blocksBase = BLOCKS_PER_DAY;
+  s.focusMax = s.blocksBase + (sel.hasRole(s, "sales") ? 1 : 0);
+  s.focus += BLOCKS_PER_DAY - 2;
+  s.baseBurn = FULL_TIME_BURN;
+  note(s, `You quit your job. ${s.company} now has to pay your rent.`);
+  checkMilestones(s);
+  return { ok: true };
 }
 
 /** Build points today: the blocks you left unspent, plus what the team adds. */
@@ -551,20 +689,27 @@ function build(s: GameState, points: number, report: DayReport): void {
     if (f.done >= FEATURES[id].cost) {
       f.shipped = true;
       s.building = "polish";
-      note(s, `Shipped: ${FEATURES[id].name}.`);
-      report.notes.push(`You shipped ${FEATURES[id].name}. Build time now goes to polish until you pick something else.`);
+      note(s, `Shipped: ${feat(s, id).name}.`);
+      report.notes.push(`You shipped ${feat(s, id).name}. Build time now goes to polish until you pick something else.`);
     }
   }
   if (pts > 0) s.productQ = Math.min(0.92, s.productQ + pts * POLISH_PER_POINT * (sel.hasRole(s, "designer") ? 1.25 : 1));
 }
 
-/** People who come to you: restaurants that heard about the product, and a fund that noticed the numbers. */
+/** People who come to you: buyers who heard about the product, and a fund that noticed the numbers. */
 function inbound(s: GameState, report: DayReport): void {
   // A salesperson works the phones for you: with one on the team, leads arrive several times a week.
+  // Nobody writes in about a product that is not usable yet.
   const sales = sel.hasRole(s, "sales");
-  const p = clamp(0.05 + 0.5 * (s.productQ - 0.3) + (s.features.setup.shipped ? 0.05 : 0) + (sales ? 0.22 : 0), 0.03, 0.45);
-  if (s.inbound < (sales ? 20 : 8) && s.day > 3 && hashNoise(s.seed, `lead:${s.day}`) < p) {
-    const lead = sel.customers(s).find((c) => c.segment === "independent" && c.stage === "cold" && !c.contacted && !c.warm && c.fit >= 0.45 && !c.blocked);
+  const p = s.productQ < 0.25 ? 0 : clamp(0.05 + 0.5 * (s.productQ - 0.3) + (s.features.setup.shipped ? 0.05 : 0) + (sales ? 0.22 : 0), 0.03, 0.45);
+  if (s.day > 3 && hashNoise(s.seed, `lead:${s.day}`) < p) {
+    const open = (c: CustomerState) => c.segment === "independent" && c.stage === "cold" && !c.contacted && !c.warm && c.fit >= 0.45 && !c.blocked;
+    let lead = sel.customers(s).find(open);
+    if (!lead) {
+      // everyone you could have heard from has been heard from: someone new has found you
+      const made = mintPeople(s, "customer", "small", "", 1)[0];
+      lead = made && open(s.chars[made] as CustomerState) ? (s.chars[made] as CustomerState) : undefined;
+    }
     if (lead) {
       s.inbound++;
       lead.warm = "inbound";
@@ -575,8 +720,8 @@ function inbound(s: GameState, report: DayReport): void {
       note(s, `${PROFILE_BY_ID[lead.id]!.name} wrote in after hearing about ${s.company}.`);
     }
   }
-  const noticed = sel.investors(s).some((c) => c.warm === "inbound" && c.id !== "margo");
-  if (!noticed && sel.investorMrr(s) >= 1500) {
+  const noticed = sel.investors(s).some((c) => c.lead && c.warm === "inbound");
+  if (!noticed && !s.round && !s.job && sel.investorMrr(s) >= 1500) {
     const fund = sel.investors(s).filter((c) => c.lead && c.stage === "cold" && !c.contacted && !c.warm && !c.blocked)
       .sort((a, b) => b.thesisFit - a.thesisFit)[0];
     if (fund && fund.thesisFit >= 0.5) {
@@ -603,8 +748,9 @@ export function openRole(s: GameState, role: CandidateRole): ActionResult {
   if (s.focus <= 0) return { ok: false, error: "No time left today. End the day first." };
   s.focus -= 1;
   s.openRoles.push(role);
-  const pool = sel.candidates(s)
-    .filter((c) => c.role === role && c.stage === "cold" && !c.contacted && !c.blocked)
+  const waiting = () => sel.candidates(s).filter((c) => c.role === role && c.stage === "cold" && !c.contacted && !c.blocked);
+  if (waiting().length < 3) mintPeople(s, "candidate", role, "", 3 - waiting().length); // people who saw the post
+  const pool = waiting()
     .sort((a, b) => hashNoise(s.seed, `apply:${a.id}`) - hashNoise(s.seed, `apply:${b.id}`))
     .slice(0, 3);
   pool.forEach((c, i) => {
@@ -614,10 +760,9 @@ export function openRole(s: GameState, role: CandidateRole): ActionResult {
   return { ok: true };
 }
 
-/** Put the world back the way a saved game left it: the starting cast, plus everyone found since. */
+/** Put the world back the way a saved game left it. Every person is in the save. */
 export function restoreWorld(s: GameState): void {
-  installWorld(s.seed);
-  registerPeople(s.found);
+  setPeople(s.people);
 }
 
 export const SEARCH_SIZE = 4;
@@ -631,7 +776,12 @@ export function prospect(s: GameState, type: CharState["type"], sub: string, cit
   if (s.focus <= 0) return { ok: false, error: "No time left today. End the day first." };
   const place = city.replace(/[^\p{L}\p{N} .,'’-]/gu, "").trim().slice(0, 28);
   s.focus -= 1;
-  const w = generateWorld(s.seed, { index: s.searches, type, sub, city: place, n: SEARCH_SIZE, taken: PROFILES.map((p) => p.name) });
+  return { ok: true, ids: mintPeople(s, type, sub, place, SEARCH_SIZE) };
+}
+
+/** Bring new people into the world. They did not exist until now, and from now on they always will. */
+function mintPeople(s: GameState, type: CharState["type"], sub: string, place: string, n: number): string[] {
+  const w = generateWorld(s.seed, marketOf(s), { index: s.searches, type, sub, city: place, n, taken: PROFILES.map((p) => p.name) });
   s.searches += 1;
   // Most strangers know nobody you know. Now and then one of them knows someone in the same trade and town.
   for (const p of w.profiles) {
@@ -640,7 +790,7 @@ export function prospect(s: GameState, type: CharState["type"], sub: string, cit
   }
   registerPeople(w.profiles);
   for (const p of w.profiles) {
-    s.found.push(p);
+    s.people.push(p);
     s.chars[p.id] = w.states[p.id]!;
     s.threads[p.id] = [];
     const c = s.chars[p.id]!;
@@ -650,7 +800,7 @@ export function prospect(s: GameState, type: CharState["type"], sub: string, cit
       s.events.push({ id: sel.newId(s, "e"), type: "deadline", day: c.deadlineDay, charId: c.id });
     }
   }
-  return { ok: true, ids: w.profiles.map((p) => p.id) };
+  return w.profiles.map((p) => p.id);
 }
 
 /** People this person knows and could still usefully introduce you to. */
@@ -669,6 +819,7 @@ export function acceptCard(s: GameState, cardId: string): ActionResult {
   const card = s.cards[cardId];
   if (s.status !== "playing") return { ok: false, error: "This run is over." };
   if (!card || card.status !== "open") return { ok: false, error: "That offer is no longer open." };
+  if (s.round) return { ok: false, error: "Your seed round has already closed." };
   const c = s.chars[card.from] as InvestorState;
   const p = PROFILE_BY_ID[c.id]!;
   card.status = "accepted";
@@ -683,12 +834,16 @@ export function acceptCard(s: GameState, cardId: string): ActionResult {
   card.counterPending = false;
   const cap = sel.capTable(s, { amount: card.amount, postMoney: card.postMoney });
   s.cash += card.amount;
-  systemLine(s, c.id, `You signed the term sheet. The seed round is closed.`);
-  note(s, `Seed round closed: ${moneyShort(card.amount)} from ${p.first} at ${moneyShort(card.postMoney)} post-money.`);
-  finish(s, {
-    kind: "won", reason: "closed", leadId: c.id, amount: card.amount, postMoney: card.postMoney, capTable: cap,
-    stakeValue: cap.founder * card.postMoney, ...baseEnding(s),
-  });
+  s.round = { day: s.day, leadId: c.id, amount: card.amount, postMoney: card.postMoney, capTable: cap, stakeValue: cap.founder * card.postMoney };
+  systemLine(s, c.id, `You signed the term sheet. The seed round is closed and ${moneyShort(card.amount)} is in the bank.`);
+  // One round, one lead: anything else still on the table comes off it.
+  for (const other of Object.values(s.cards)) {
+    if (other.id !== card.id && other.status === "open") {
+      other.status = "withdrawn";
+      systemLine(s, other.from, "The round closed with another investor, so this offer is off the table.");
+    }
+  }
+  checkMilestones(s);
   return { ok: true };
 }
 

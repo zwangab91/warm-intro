@@ -5,7 +5,7 @@
 // driven by hidden state: fit, real traction, team, trust and who else is in the round.
 
 import { PROFILE_BY_ID } from "./characters.ts";
-import { FEATURES } from "./product.ts";
+import { feat } from "./product.ts";
 import { clamp, hashNoise, roundTo } from "./rng.ts";
 import { CONCERN_FEATURE } from "./world.ts";
 import * as sel from "./selectors.ts";
@@ -15,6 +15,7 @@ import type {
 } from "./types.ts";
 
 export const CFG = {
+  PART_TIME: 0.06, // what a day job costs you with any investor
   W: { thesis: 0.25, traction: 0.35, team: 0.12, trust: 0.1, social: 0.1 },
   T_SOFT: 0.2, // below this an investor does not answer at all
   T_REPLY: 0.3,
@@ -85,7 +86,8 @@ export function investorScore(s: GameState, c: InvestorState, perceivedMrr: numb
     W.traction * traction +
     W.team * sel.teamScore(s) +
     W.trust * (c.trust / 100) +
-    W.social * c.fomo * sel.socialProof(s, c.id)
+    W.social * c.fomo * sel.socialProof(s, c.id) -
+    (s.job ? CFG.PART_TIME : 0)
   );
 }
 
@@ -100,7 +102,8 @@ function perceivedMrr(s: GameState, c: InvestorState): number {
  * so an honest founder who is invited in does not get turned away at the end.
  */
 function tsReady(s: GameState, c: InvestorState, mrrSeen: number): boolean {
-  return investorScore(s, c, mrrSeen) + jitter(s, c, "dd") >= CFG.T_TS && mrrSeen >= CFG.TS_GATE * c.bar;
+  // Nobody leads a round for a founder who still has another job.
+  return !s.job && investorScore(s, c, mrrSeen) + jitter(s, c, "dd") >= CFG.T_TS && mrrSeen >= CFG.TS_GATE * c.bar;
 }
 
 function investorReasons(s: GameState, c: InvestorState, perceived: number): Reason[] {
@@ -113,6 +116,7 @@ function investorReasons(s: GameState, c: InvestorState, perceived: number): Rea
     const pilots = sel.pilotMrr(s) >= 0.15 * Math.max(1, sel.mrr(s));
     out.push({ r: pilots ? "pilots_unproven" : "traction_low", w: (1 - traction) * 1.2 });
   }
+  if (s.job) out.push({ r: "part_time", w: 1.1 });
   if (sel.teamScore(s) < 0.6) out.push({ r: "team_thin", w: 0.5 });
   if (c.trust < 35) out.push({ r: "trust_low", w: 0.6 });
   out.sort((a, b) => b.w - a.w);
@@ -203,6 +207,11 @@ function decideInvestor(
   const name = first(c);
   if (c.stage === "passed") {
     out.notes.push(`${name} has passed and is unlikely to reopen this.`);
+    return out;
+  }
+  if (s.round && c.stage !== "committed") {
+    out.notes.push(`Your seed round is closed. ${name} is not looking at this round any more.`);
+    if (c.stage !== "cold" && r.ask !== "thanks") out.spec = { intent: "inv_ack", reasons: [], facts: {}, effects: [], delay: delay(s, c, "ack") };
     return out;
   }
 
@@ -512,7 +521,7 @@ function decideCustomer(
     if (f && !s.features[f].shipped) {
       // They take your word for it. The pilot will show whether it was true.
       c.promised = true;
-      out.notes.push(`You told ${name} the product handles ${topicLabel(c.concern)}. It does not yet. Ship “${FEATURES[f].name}” before the pilot ends, or ${name} will find out.`);
+      out.notes.push(`You told ${name} the product handles ${topicLabel(c.concern)}. It does not yet. Ship “${feat(s, f).name}” before the pilot ends, or ${name} will find out.`);
     } else {
       bump(c, 5);
       out.notes.push(`You answered ${name}'s main concern, and the product backs it up.`);
@@ -558,7 +567,7 @@ function decideCustomer(
   if (gates.length) {
     c.softPass = sel.snapshot(s);
     c.noChangeCount = 0;
-    if (gates.includes("missing_feature")) out.notes.push(`${name} runs several locations and needs them in one view. Build “${FEATURES.multi.name}” first.`);
+    if (gates.includes("missing_feature")) out.notes.push(`${name} is a bigger buyer and needs to see the whole organization in one view. Build “${feat(s, "multi").name}” first.`);
     if (gates.includes("needs_references")) out.notes.push(`${name} will not be the first of their kind to try it. Sign smaller customers first.`);
     if (gates.includes("product_immature")) out.notes.push(`The product is not far enough along for ${name} yet.`);
     out.spec = {
@@ -636,7 +645,7 @@ export function pilotConvert(s: GameState, c: CustomerState): ReplySpec {
       if (o && o.type === "customer") bump(o, -8);
     }
     return {
-      intent: "cus_pilot_failed", reasons: ["broken_promise"], facts: { feature: FEATURES[owed].ask },
+      intent: "cus_pilot_failed", reasons: ["broken_promise"], facts: { feature: feat(s, owed).ask },
       effects: [{ t: "stage", stage: "lost" }], delay: 0,
     };
   }

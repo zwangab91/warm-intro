@@ -39,6 +39,7 @@ const INVESTOR_REASONS: Record<string, Partial<Record<Reason, T>>> = {
     trust_low: () => "and I'm not sure I believe the pitch yet.",
     competitive: () => "I'd also like to see someone else at the table.",
     pilots_unproven: (x) => `pilots aren't customers yet. I count them at half. get to about ${money(x.n("bar"))} a month that way.`,
+    part_time: () => "and you still have a day job. I back people who have jumped.",
   },
   daniel: {
     thesis_mismatch: () => "This sits somewhat outside what we fund.",
@@ -47,6 +48,7 @@ const INVESTOR_REASONS: Record<string, Partial<Record<Reason, T>>> = {
     trust_low: () => "I would also need more confidence in how the business is reported.",
     competitive: () => "It would help to know other investors are engaging.",
     pilots_unproven: (x) => `Much of your revenue is still in pilots, which I count at half until they convert. On that basis I would want to see roughly ${money(x.n("bar"))} a month.`,
+    part_time: () => "We also do not lead rounds for founders who are not yet working on the company full time.",
   },
   tessa: {
     thesis_mismatch: () => "not our thesis.",
@@ -55,6 +57,7 @@ const INVESTOR_REASONS: Record<string, Partial<Record<Reason, T>>> = {
     trust_low: () => "not convinced.",
     competitive: () => "nobody else is in. tell me when there's a lead.",
     pilots_unproven: (x) => `pilots count half. need ${money(x.n("bar"))} MRR on that basis.`,
+    part_time: () => "you're part-time. go full-time first.",
   },
 };
 
@@ -292,6 +295,7 @@ const T_CUSTOMER: Record<string, Table> = {
         ? "I never heard back about the problem, so I've gone back to doing it by hand. I'm cancelling."
         : "I'm sorry. It isn't saving me time, and I can't keep paying for it. Maybe next year.",
     cus_ack: () => "Got it, thanks.",
+    cus_churned: (x) => `I'm cancelling at the end of the month. ${x.f.feature ? `I kept waiting for ${x.f.feature} and it never came.` : "It stopped being worth what I pay for it."} If that changes, tell me.`,
   },
   antoine: {
     cus_not_fit: (x) => `This is not something ${x.own ? "Maison Sato" : x.org} requires.`,
@@ -311,6 +315,7 @@ const T_CUSTOMER: Record<string, Table> = {
         ? "My question went unanswered. I have returned to my own system. Please close our account."
         : "It costs me more time than it saves. We will stop here.",
     cus_ack: () => "Noted.",
+    cus_churned: (x) => `We will not renew. ${x.f.feature ? `I was told to expect ${x.f.feature}. It has not arrived.` : "It no longer justifies its cost."}`,
   },
   dee: {
     cus_not_fit: () => "This does not match a need we have.",
@@ -330,6 +335,7 @@ const T_CUSTOMER: Record<string, Table> = {
         ? "I did not receive an answer about the posting errors. We are ending the pilot."
         : "The error rate is too high for our close. We are ending the pilot.",
     cus_ack: () => "Received.",
+    cus_churned: (x) => `We are not renewing. ${x.f.feature ? `We needed ${x.f.feature}, and it is still not there.` : "The product has not kept pace with what we need."} Please close the account at the end of the term.`,
   },
   bao: {
     cus_not_fit: () => "Thanks, but this isn't a priority for us.",
@@ -349,6 +355,7 @@ const T_CUSTOMER: Record<string, Table> = {
         ? "We didn't get a response on the login issue, so our people have given up on it. We're closing the proof."
         : "The proof didn't pass. The reporting isn't dependable enough across locations. We're closing it out.",
     cus_ack: () => "Thanks, noted.",
+    cus_churned: (x) => `We've decided not to renew this cycle. ${x.f.feature ? `Our teams needed ${x.f.feature} and couldn't wait any longer.` : "It hasn't kept up with what our teams need."}`,
   },
 };
 
@@ -409,6 +416,89 @@ const T_CANDIDATE: Record<string, Table> = {
   },
 };
 
+// ---------------------------------------------------------------------------
+// Worlds made from the player's own idea: the same ten voices, with nothing in them about restaurants.
+// Only lines that would otherwise mention the built-in market are listed; every other line is shared.
+
+const NEUTRAL: Record<string, Table> = {
+  margo: {
+    inv_inbound: (x) => (x.f.via ? `${x.f.via} says you're worth a look. what does it do, who pays, and what are the numbers?` : `people keep telling me about ${x.company}. what does it do, who pays, and how much do they pay? three lines.`),
+  },
+  daniel: {
+    inv_inbound: (x) => x.f.via
+      ? `${x.f.via} wrote to me about ${x.company} and suggested we speak. I lead seed rounds at ${x.org}. Before we do, I would like to see where the business is: a metrics snapshot is the easiest way.`
+      : `I lead seed rounds at ${x.org}. Two operators I trust have mentioned ${x.company} to me this month. If you are raising, I would like to see where the business is: a metrics snapshot is the easiest way.`,
+    inv_question: () =>
+      "Thank you for reaching out. Before we speak, I would like to understand where the business is today: monthly recurring revenue, the number of paying customers, and how both have moved over the last month. A metrics snapshot attached to your reply is the easiest way.",
+    inv_meeting_yes: (x) => `This is squarely in our area. Let's speak on day ${x.n("meetingDay")}. Please be ready to walk me through your revenue and how you win a customer.`,
+  },
+  tessa: {
+    inv_question: (x) => (x.f.topic === "traction" ? "maybe. what are the numbers?" : "not our usual area. who else is in the round?"),
+  },
+  rosa: {
+    any_annoyed: () => "I saw your emails. My days are full. I'll answer when I can sit down.",
+    cus_inbound: (x) => x.f.via
+      ? `${x.f.via} told me to talk to you and said you did right by them. I run ${x.org}. Would it work for a place like mine, and what does it cost?`
+      : `I run ${x.org}. Someone I trust told me what ${x.company} is working on, and it is a problem I have. Would it work for a place like mine, and what does it cost?`,
+    cus_pilot_start: (x) => `Okay. Let's try it for ${x.n("days")} days at half price. If it gives me my evenings back, I'll pay the ${money(x.n("price"))}.`,
+    cus_pilot_issue: () => "Problem. It got something badly wrong this week, and I only caught it by luck. Can you fix that?",
+    cus_signed: (x) => `It works. I got my evenings back. Sign me up at ${money(x.n("price"))} a month.`,
+    cus_pilot_extend: (x) => `It's not there yet. I still fix too much by hand. I'll give it ${x.n("days")} more days.`,
+  },
+  antoine: {
+    cus_inbound: (x) => `${x.f.via ? x.f.via + " tells me" : "I am told"} your product may be worth my time. I run ${x.org}. What does it cost, and what does it require of me?`,
+    cus_price_too_high: () => "That figure is not serious for a business of our size.",
+    cus_pilot_issue: () => "Your system asks for my attention at the busiest hour of my day. That is not possible. Is there another way?",
+  },
+  dee: {
+    cus_inbound: (x) => `I am with ${x.org}. ${x.f.via ? x.f.via + " suggested I look at" : "A peer mentioned"} your product. Send me what it does and what it costs.`,
+    cus_pilot_start: (x) => `Approved for a ${x.n("days")}-day pilot at half rate. If the results hold up, we convert at ${money(x.n("price"))} a month.`,
+    cus_pilot_issue: () => "I found two results that were wrong, and nothing flagged them. I need to know how that happened and how it gets corrected.",
+    cus_signed: (x) => `The pilot results held up. We will convert at ${money(x.n("price"))} a month. Send the agreement.`,
+    cus_pilot_failed: (x) =>
+      x.reasons.includes("broken_promise") ? `You represented that the product had ${x.f.feature}. It does not. We are ending the pilot, and I will say why if a peer asks.`
+      : x.reasons.includes("issue_unanswered") ? "I did not receive an answer about the errors I reported. We are ending the pilot."
+        : "The error rate is too high for us. We are ending the pilot.",
+  },
+  bao: {
+    cus_inbound: (x) => `I'm with ${x.org}. ${x.f.via ? x.f.via + " suggested we talk" : "Your name came up with a peer of ours"}. What does the product do, and what does it cost?`,
+    cus_pilot_issue: () => "Several of our people can't log in and I'm getting calls. Can someone sort this out today?",
+    cus_signed: (x) => `The proof passed. We're converting at ${money(x.n("price"))} a month across the organization.`,
+    cus_pilot_extend: (x) => `It isn't reliable across the whole organization yet. We'll extend the proof by ${x.n("days")} days.`,
+    cus_pilot_failed: (x) =>
+      x.reasons.includes("broken_promise") ? `We were told the product had ${x.f.feature}. It doesn't, so we're closing the proof. I'll have to be candid if peers ask.`
+      : x.reasons.includes("issue_unanswered") ? "We didn't get a response on the login issue, so our people have given up on it. We're closing the proof."
+        : "The proof didn't pass. It isn't dependable enough across the organization. We're closing it out.",
+  },
+  chloe: {
+    can_question: () => "Hi! Tell me what the product does for a customer on their worst day. If I can't explain it in one sentence, I can't sell it.",
+    can_apply: (x) => (x.f.via ? `${x.f.via} says you need someone in sales! Tell me what the product does for a customer on their worst day.` : "I saw the sales role! Tell me what the product does for a customer on their worst day. If I can't explain it in one sentence, I can't sell it."),
+    can_accept: (x) => `Deal. ${money(x.n("salary"))} and ${x.n("equity")}%. I'll start making calls tomorrow.`,
+  },
+};
+
+const NEUTRAL_REASONS: Record<string, Partial<Record<Reason, T>>> = {
+  rosa: {
+    needs_references: () => "Come back when a couple of people like me are using it and I can call them.",
+    missing_feature: () => "I'd need to see everything in one place first.",
+  },
+  antoine: {
+    needs_references: () => "When others in my position rely on it, I may reconsider.",
+    missing_feature: () => "It would have to cover the whole business in one view.",
+  },
+  dee: {
+    needs_references: () => "I would want to see it running at another organization like ours first.",
+    product_immature: () => "The product is not mature enough for us.",
+    missing_feature: () => "We are a larger organization. Until I can see all of it in one view, there is nothing for me to evaluate.",
+  },
+  bao: {
+    missing_feature: () => "We'd need the whole organization in one view before we could start.",
+  },
+};
+const NEUTRAL_LIE: Record<string, string> = {
+  rosa: "Also, what you told me doesn't match what I hear from others. Be straight with me.",
+};
+
 function introNo(x: Ctx, notYet: string, spent: string, pointless: string): string {
   return x.reasons.includes("favors_spent") ? spent : x.reasons.includes("no_point") ? pointless : notYet;
 }
@@ -430,29 +520,32 @@ const GREETING: Record<string, (founder: string) => string> = {
 const SIGNOFF: Record<string, string> = { margo: "— M", tessa: "T" };
 
 /** Deterministic text for a decision, in the voice this person writes in. */
-export function scriptedReply(s: GameState, charId: string, spec: ReplySpec): string {
+export function scriptedReply(s: GameState, charId: string, spec: ReplySpec, plain = false): string {
   const p = PROFILE_BY_ID[charId]!;
   const v = p.voiceId;
   const founder = s.founder.trim().split(/\s+/)[0] || "there";
+  // a world made from the player's own idea, or a line that must not assume the product already exists
+  const custom = plain || (!!s.market && s.market.id !== "restaurants");
   const reasonTable = p.type === "investor" ? INVESTOR_REASONS[v] : p.type === "customer" ? CUSTOMER_REASONS[v] : undefined;
+  const neutralReasons = custom && p.type === "customer" ? NEUTRAL_REASONS[v] : undefined;
   const x: Ctx = {
     f: spec.facts, reasons: spec.reasons, founder, company: s.company, org: p.org, own: p.id === v,
     n: (k) => Number(spec.facts[k] ?? 0), why: "",
   };
-  x.why = spec.reasons.map((r) => reasonTable?.[r]?.(x)).filter(Boolean).join(" ");
+  x.why = spec.reasons.map((r) => (neutralReasons?.[r] ?? reasonTable?.[r])?.(x)).filter(Boolean).join(" ");
 
   let body: string;
   if (spec.intent === "cus_question") {
     const topic = String(spec.facts.topic || "price");
-    const q = CUS_QUESTION[v]?.[topic] ?? CUS_QUESTION_GENERIC[topic] ?? "Tell me more.";
+    const q = (custom ? undefined : CUS_QUESTION[v]?.[topic]) ?? CUS_QUESTION_GENERIC[topic] ?? "Tell me more.";
     body = spec.facts.priceOk && topic !== "price" ? `${PRICE_OK[v] ?? "The price is fine."} ${q}` : q;
   } else {
     const table = p.type === "investor" ? T_INVESTOR[v] : p.type === "customer" ? T_CUSTOMER[v] : T_CANDIDATE[v];
-    const t = T_ANY[v]?.[spec.intent] ?? table?.[spec.intent];
+    const t = (custom ? NEUTRAL[v]?.[spec.intent] : undefined) ?? T_ANY[v]?.[spec.intent] ?? table?.[spec.intent];
     body = t ? t(x) : "Noted.";
   }
   if (spec.reasons.includes("caught_lie") && p.type !== "investor" && LIE_LINE[v]) {
-    body += `\n\n${LIE_LINE[v]}`;
+    body += `\n\n${(custom ? NEUTRAL_LIE[v] : undefined) ?? LIE_LINE[v]}`;
   }
   const greet = (GREETING[v] ?? ((f: string) => `Hi ${f},\n\n`))(founder);
   const sign = v === "margo" ? `\u2014 ${p.first[0]}` : v === "tessa" ? p.first[0]! : p.signoff;

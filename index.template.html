@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Warm Intro</title>
-<meta name="claude:search" content="Warm Intro is a single-player startup founder game. You search an open world of invented investors, customers and candidates, get introductions, write real emails, decide what to build and try to close a seed round before day 90. Rules decide every outcome, and Claude can read your emails and word the replies.">
+<meta name="claude:search" content="Warm Intro is an open-ended, single-player startup founder game. You type your own startup idea and Claude turns it into a market; the investors, customers and candidates in it are generated from that. You choose how you start, write real emails, get introductions, decide what to build and hire, and keep the company alive for as long as the money lasts. Rules decide every outcome.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -172,7 +172,7 @@ select,input[type=text],input[type=search]{min-height:34px;padding:5px 8px;borde
 
 <style>
 #end{position:fixed;inset:0;z-index:5;display:grid;place-items:center;padding:16px;overflow:auto;background:color-mix(in srgb,var(--paper) 82%,transparent)}
-#end[hidden]{display:none}
+#end[hidden]{display:none}#end.solid{background:var(--paper)}[hidden]{display:none!important}
 .sheet{width:min(620px,100%);border:1.5px solid var(--ink);border-radius:3px;background:var(--sheet);box-shadow:0 18px 50px rgba(8,16,36,.28)}
 .sheet>*:not(.stripe){margin-left:26px;margin-right:26px}
 .end-k{margin-top:22px}
@@ -186,6 +186,17 @@ select,input[type=text],input[type=search]{min-height:34px;padding:5px 8px;borde
 @media (max-width:520px){.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.sheet>*:not(.stripe){margin-left:18px;margin-right:18px}}
 .facts dt{font-size:13px;color:var(--ink2)}.facts dd{font:600 20px/1.2 "Barlow Condensed","Barlow",sans-serif}
 .end-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px;margin-bottom:22px}
+.sheet.start{width:min(680px,100%)}
+.startform{display:grid;gap:10px;margin-top:14px}.startform label{display:grid;gap:4px;font-size:13.5px;color:var(--ink2)}
+.startform textarea{display:block;width:100%;min-height:84px;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:3px;background:var(--paper);color:var(--ink);font-size:16px;line-height:1.45}
+.startform input[type=text]{width:100%;background:var(--paper);font-size:16px}
+.startform .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.starts{display:grid;gap:6px;margin:2px 0 0;padding:0;border:0;min-width:0}.starts legend{padding:0;margin-bottom:4px;font-size:13.5px;color:var(--ink2)}
+.startform label.startopt{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start;padding:8px 10px;border:1px solid var(--line);border-radius:3px;background:var(--sheet2);font-size:14.5px;color:var(--ink);cursor:pointer}
+.startopt input{margin-top:4px;accent-color:var(--ink)}.startopt b{font-weight:600}.startopt:has(input:checked){border-color:var(--ink);background:var(--sheet)}
+.startform .end-actions{margin:6px 0 0}.sheet.start .earlier{margin-bottom:22px}.sheet.start>.startform{margin-bottom:18px}
+.jobbox{grid-column:1/-1;margin-top:12px;padding-top:10px;border-top:1px solid var(--line);display:grid;gap:8px;justify-items:start}.jobbox .btns{margin-top:0;grid-template-columns:auto auto}
+@media (max-width:520px){.startform .pair{grid-template-columns:1fr}}
 </style>
 <div id="end" hidden></div>
 
