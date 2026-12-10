@@ -1,15 +1,16 @@
 // The simulation kernel: state transitions only. No DOM, no network, no model calls.
 // Given the same seed and the same readings, a run replays exactly.
 
-import { ORDER, PROFILE_BY_ID, rollCharacters } from "./characters.ts";
+import { generateWorld, installWorld, ORDER, PROFILE_BY_ID, PROFILES, registerPeople, rollCharacters } from "./characters.ts";
+import { BLOCKS_PER_DAY, FEATURES, POLISH_PER_POINT } from "./product.ts";
 import { MAX_EMAIL_CHARS } from "./reader.ts";
 import { clamp, hashNoise } from "./rng.ts";
 import { type ReadContext } from "./reader.ts";
-import { counterTermSheet, decide, lieAtClosing, meetingOutcome, openLie, pilotConvert } from "./rules.ts";
+import { canAskIntro, counterTermSheet, decide, lieAtClosing, meetingOutcome, openLie, openToIntro, pilotConvert } from "./rules.ts";
 import * as sel from "./selectors.ts";
 import type {
-  Attachment, CandidateState, Card, CharState, CustomerState, DayReport, EmailReading, Ending, GameState,
-  InvestorState, Message, ReplySpec, SimEvent,
+  Attachment, CandidateRole, CandidateState, Card, CharState, CustomerState, DayReport, EmailReading, Ending, FeatureId,
+  GameState, InvestorState, Message, ReplySpec, SimEvent,
 } from "./types.ts";
 import { money, moneyShort, openingEmails, scriptedReply } from "./writer.ts";
 
@@ -18,7 +19,7 @@ export const START = {
   baseBurn: 8_000, // you, rent, servers
   selfServeMrr: 480, // a dozen small cafés on the $40 plan
   productQ: 0.3,
-  focus: 3, // emails you can write in a day
+  focus: BLOCKS_PER_DAY, // time blocks in a day
 };
 
 /** The run ends here if the round has not closed. */
@@ -29,11 +30,17 @@ export const ROLE_LABEL: Record<CandidateState["role"], string> = {
 };
 
 export function newGame(seed: number, founder = "Jordan Avery", company = "Ladle"): GameState {
+  installWorld(seed >>> 0);
   const s: GameState = {
-    v: 1, seed: seed >>> 0, rng: (seed >>> 0) ^ 0x9e3779b9, day: 1, status: "playing", ending: null,
+    v: 2, seed: seed >>> 0, rng: (seed >>> 0) ^ 0x9e3779b9, day: 1, status: "playing", ending: null,
     founder: founder.trim().slice(0, 40) || "Jordan Avery", company: company.trim().slice(0, 30) || "Ladle",
     cash: START.cash, baseBurn: START.baseBurn, selfServeMrr: START.selfServeMrr, productQ: START.productQ,
     mrrHistory: [], focus: START.focus, focusMax: START.focus, meetingToday: false,
+    features: {
+      setup: { done: 0, shipped: false }, review: { done: 0, shipped: false }, export: { done: 0, shipped: false },
+      multi: { done: 0, shipped: false }, security: { done: 0, shipped: false },
+    },
+    building: "polish", openRoles: [], inbound: 0, searches: 0, found: [],
     chars: {}, threads: {}, events: [], cards: {}, nextId: 0, journal: [],
     stats: { sent: 0, liesCaught: 0, injections: 0 },
   };
@@ -50,6 +57,7 @@ export function newGame(seed: number, founder = "Jordan Avery", company = "Ladle
   const arjun = s.chars.arjun as CandidateState;
   arjun.stage = "talking";
   arjun.pending = "runway";
+  rosa.warm = margo.warm = arjun.warm = "inbound";
   const intents = { rosa: "cus_question", margo: "inv_question", arjun: "can_question" } as const;
   for (const o of openingEmails(s)) {
     s.threads[o.charId]!.push({
@@ -64,7 +72,7 @@ export function newGame(seed: number, founder = "Jordan Avery", company = "Ladle
     }
   }
   s.mrrHistory.push(sel.mrr(s));
-  note(s, `You have ${money(s.cash)} in the bank and three emails waiting.`);
+  note(s, `You have ${money(s.cash)} in the bank, three emails waiting, and ${ORDER.length - 3} people out there who have never heard of you.`);
   return s;
 }
 
@@ -108,14 +116,24 @@ export function sendEmail(s: GameState, charId: string, body: string, attachment
   const c = s.chars[charId];
   const p = PROFILE_BY_ID[charId];
   if (!c || !p) return { ok: false, error: "Unknown contact." };
-  const text = body.trim();
+  let text = body.trim();
+  if (!text && attachment) {
+    // An attachment can go out with a one-line cover note. It reads as exactly that.
+    text = attachment.kind === "quote" ? `Here is the quote: ${money(attachment.monthly)} a month, attached.`
+      : attachment.kind === "offer" ? `Here is the offer, attached: ${money(attachment.salary)} a year and ${attachment.equityPct}% equity.`
+      : attachment.kind === "metrics" ? "Here are our current numbers, attached."
+      : `Would you be willing to introduce me to ${PROFILE_BY_ID[attachment.targetId]?.name ?? "them"}?`;
+  }
   if (!text) return { ok: false, error: "Write something first." };
   if (s.focus <= 0) return { ok: false, error: "You have no emails left today. End the day to get more." };
   if (c.type === "candidate" && c.stage === "hired") return { ok: false, error: `${p.first} already works with you.` };
 
   let att: Attachment | undefined;
   if (attachment) {
-    if (attachment.kind === "quote") {
+    if (attachment.kind === "intro") {
+      if (!s.chars[attachment.targetId] || !p.knows.includes(attachment.targetId)) return { ok: false, error: `${p.first} does not know that person.` };
+      att = { kind: "intro", targetId: attachment.targetId };
+    } else if (attachment.kind === "quote") {
       if (c.type !== "customer") return { ok: false, error: "A price quote only makes sense for a customer." };
       const monthly = Math.round(attachment.monthly);
       if (!(monthly >= 1 && monthly <= 100_000)) return { ok: false, error: "Enter a monthly price between $1 and $100,000." };
@@ -146,7 +164,7 @@ export function sendEmail(s: GameState, charId: string, body: string, attachment
 }
 
 function isBinding(spec: ReplySpec): boolean {
-  return spec.effects.some((e) => ["hire", "pilot", "card", "meeting", "updateCard", "withdrawCard", "block"].includes(e.t));
+  return spec.effects.some((e) => ["hire", "pilot", "card", "meeting", "updateCard", "withdrawCard", "block", "intro"].includes(e.t));
 }
 
 function schedule(s: GameState, charId: string, spec: ReplySpec, flow: boolean): Extract<SimEvent, { type: "reply" }> {
@@ -180,7 +198,13 @@ export function processEmail(s: GameState, messageId: string, reading: EmailRead
   msg.reading = reading;
   msg.pending = false;
 
-  const waiting = replyEventFor(s, charId);
+  let waiting = replyEventFor(s, charId);
+  if (waiting && OPENERS.has(waiting.spec.intent)) {
+    // you wrote before they did; their opening note is no longer needed
+    s.events = s.events.filter((e) => e.id !== waiting!.id);
+    c.pendingReplyId = null;
+    waiting = null;
+  }
   const severe = reading.tone === "hostile" || reading.addressedToSystem;
   if (waiting && (waiting.flow || isBinding(waiting.spec)) && !severe) {
     // Their answer is already on its way; a second email does not change it.
@@ -207,8 +231,11 @@ export function processEmail(s: GameState, messageId: string, reading: EmailRead
   for (const x of out.extra) schedule(s, charId, x, true);
 }
 
+const OPENERS = new Set(["cus_inbound", "inv_inbound", "can_apply"]);
+
 function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | undefined, report: DayReport): Message | null {
   if (c.blocked && spec.intent !== "any_offended") return null;
+  if (OPENERS.has(spec.intent) && c.stage !== "cold") return null; // the conversation already started another way
   const p = PROFILE_BY_ID[c.id]!;
   const msg: Message = {
     id: sel.newId(s, "m"), day: s.day, from: "them", body: "", unread: true,
@@ -279,6 +306,29 @@ function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | und
         if (card && card.status === "open") {
           card.status = "withdrawn";
           note(s, `${p.first} withdrew the offer.`);
+        }
+        break;
+      }
+      case "intro": {
+        const t = s.chars[e.targetId];
+        const tp = PROFILE_BY_ID[e.targetId];
+        if (t && tp && openToIntro(t)) {
+          t.warm = c.id;
+          t.trust = clamp(t.trust + 12, 0, 74);
+          s.threads[e.targetId]!.push({
+            id: sel.newId(s, "m"), day: s.day, from: "system", unread: true,
+            body: `${p.first} introduced you to ${tp.first} by email. ${tp.first} is expecting to hear from you.`,
+          });
+          note(s, `${p.first} introduced you to ${tp.name}.`);
+          // An introduction does more than open the door: the other person writes first.
+          const via = { via: p.first };
+          const opener: ReplySpec = t.type === "customer"
+            ? { intent: "cus_inbound", reasons: [], facts: via, effects: [{ t: "stage", stage: "interested" }, { t: "pending", topic: "price" }], delay: 1 }
+            : t.type === "investor"
+              ? { intent: "inv_inbound", reasons: [], facts: via, effects: [{ t: "stage", stage: "engaged" }, { t: "pending", topic: t.question }], delay: 1 }
+              : { intent: "can_apply", reasons: [], facts: { ...via, topic: t.question }, effects: [{ t: "stage", stage: "talking" }, { t: "pending", topic: t.question }], delay: 1 };
+          opener.delay = 1 + Math.floor(hashNoise(s.seed, `${t.id}:opener`) * 2);
+          t.pendingReplyId = schedule(s, t.id, opener, true).id;
         }
         break;
       }
@@ -403,6 +453,16 @@ function runEvent(s: GameState, ev: SimEvent, report: DayReport): void {
       }
       return;
     }
+    case "apply": {
+      const c = s.chars[ev.charId] as CandidateState;
+      if (c.stage !== "cold" || c.contacted || c.blocked || !s.openRoles.includes(c.role)) return;
+      c.warm = "inbound";
+      deliver(s, c, {
+        intent: "can_apply", reasons: [], facts: { topic: c.question },
+        effects: [{ t: "stage", stage: "talking" }, { t: "pending", topic: c.question }], delay: 0,
+      }, undefined, report);
+      return;
+    }
     case "card_expire": {
       const card = s.cards[ev.cardId];
       if (!card || card.status !== "open") return;
@@ -428,16 +488,16 @@ export function endDay(s: GameState, readPending?: (charId: string, body: string
   if (readPending) for (const { charId, msg } of pendingMessages(s)) processEmail(s, msg.id, readPending(charId, msg.body));
 
   s.cash += (sel.mrr(s) - sel.burn(s)) / 30;
+  build(s, buildPoints(s), report);
   s.day += 1;
   report.day = s.day;
 
-  const engineer = sel.hasRole(s, "engineer");
   const designer = sel.hasRole(s, "designer");
-  s.productQ = Math.min(0.92, s.productQ + 0.002 + (engineer ? 0.004 : 0) + (designer ? 0.001 : 0));
-  const organic = ((0.02 + 0.1 * s.productQ) / 30) * (designer ? 1.5 : 1);
+  const organic = ((0.02 + 0.1 * s.productQ) / 30) * (designer ? 1.3 : 1) * (s.features.setup.shipped ? 1.5 : 1);
   s.selfServeMrr *= 1 + organic;
   s.focusMax = START.focus + (sel.hasRole(s, "sales") ? 1 : 0);
   s.meetingToday = false;
+  inbound(s, report);
 
   // Run everything that is due. Events can create further events for the same day.
   for (let guard = 0; guard < 200; guard++) {
@@ -471,6 +531,136 @@ export function endDay(s: GameState, readPending?: (charId: string, body: string
 export function leadStillPossible(s: GameState): boolean {
   return sel.investors(s).some((c) => c.lead && c.stage !== "passed" && !c.blocked) ||
     s.events.some((e) => e.type === "reply" && (s.chars[e.charId] as InvestorState).lead === true);
+}
+
+/** Build points today: the blocks you left unspent, plus what the team adds. */
+export function buildPoints(s: GameState): number {
+  let pts = Math.max(0, s.focus);
+  for (const c of sel.hires(s)) pts += c.role === "engineer" ? Math.round(3 * c.skill) : c.role === "designer" ? 1 : 0;
+  return pts;
+}
+
+function build(s: GameState, points: number, report: DayReport): void {
+  let pts = points;
+  if (s.building !== "polish") {
+    const id = s.building;
+    const f = s.features[id];
+    const used = Math.min(pts, FEATURES[id].cost - f.done);
+    f.done += used;
+    pts -= used;
+    if (f.done >= FEATURES[id].cost) {
+      f.shipped = true;
+      s.building = "polish";
+      note(s, `Shipped: ${FEATURES[id].name}.`);
+      report.notes.push(`You shipped ${FEATURES[id].name}. Build time now goes to polish until you pick something else.`);
+    }
+  }
+  if (pts > 0) s.productQ = Math.min(0.92, s.productQ + pts * POLISH_PER_POINT * (sel.hasRole(s, "designer") ? 1.25 : 1));
+}
+
+/** People who come to you: restaurants that heard about the product, and a fund that noticed the numbers. */
+function inbound(s: GameState, report: DayReport): void {
+  // A salesperson works the phones for you: with one on the team, leads arrive several times a week.
+  const sales = sel.hasRole(s, "sales");
+  const p = clamp(0.05 + 0.5 * (s.productQ - 0.3) + (s.features.setup.shipped ? 0.05 : 0) + (sales ? 0.22 : 0), 0.03, 0.45);
+  if (s.inbound < (sales ? 20 : 8) && s.day > 3 && hashNoise(s.seed, `lead:${s.day}`) < p) {
+    const lead = sel.customers(s).find((c) => c.segment === "independent" && c.stage === "cold" && !c.contacted && !c.warm && c.fit >= 0.45 && !c.blocked);
+    if (lead) {
+      s.inbound++;
+      lead.warm = "inbound";
+      deliver(s, lead, {
+        intent: "cus_inbound", reasons: [], facts: {},
+        effects: [{ t: "stage", stage: "interested" }, { t: "pending", topic: "price" }], delay: 0,
+      }, undefined, report);
+      note(s, `${PROFILE_BY_ID[lead.id]!.name} wrote in after hearing about ${s.company}.`);
+    }
+  }
+  const noticed = sel.investors(s).some((c) => c.warm === "inbound" && c.id !== "margo");
+  if (!noticed && sel.investorMrr(s) >= 1500) {
+    const fund = sel.investors(s).filter((c) => c.lead && c.stage === "cold" && !c.contacted && !c.warm && !c.blocked)
+      .sort((a, b) => b.thesisFit - a.thesisFit)[0];
+    if (fund && fund.thesisFit >= 0.5) {
+      fund.warm = "inbound";
+      deliver(s, fund, {
+        intent: "inv_inbound", reasons: [], facts: {},
+        effects: [{ t: "stage", stage: "engaged" }, { t: "pending", topic: "traction" }], delay: 0,
+      }, undefined, report);
+      note(s, `${PROFILE_BY_ID[fund.id]!.name} wrote in after hearing about your numbers.`);
+    }
+  }
+}
+
+export function setBuilding(s: GameState, what: FeatureId | "polish"): void {
+  if (s.status !== "playing") return;
+  if (what !== "polish" && s.features[what].shipped) return;
+  s.building = what;
+}
+
+/** Posting a role takes a block of your day and brings a few applicants over the following week. */
+export function openRole(s: GameState, role: CandidateRole): ActionResult {
+  if (s.status !== "playing") return { ok: false, error: "This run is over." };
+  if (s.openRoles.includes(role)) return { ok: false, error: "That role is already posted." };
+  if (s.focus <= 0) return { ok: false, error: "No time left today. End the day first." };
+  s.focus -= 1;
+  s.openRoles.push(role);
+  const pool = sel.candidates(s)
+    .filter((c) => c.role === role && c.stage === "cold" && !c.contacted && !c.blocked)
+    .sort((a, b) => hashNoise(s.seed, `apply:${a.id}`) - hashNoise(s.seed, `apply:${b.id}`))
+    .slice(0, 3);
+  pool.forEach((c, i) => {
+    s.events.push({ id: sel.newId(s, "e"), type: "apply", day: s.day + 2 + i * 2 + Math.floor(hashNoise(s.seed, `applyday:${c.id}`) * 2), charId: c.id });
+  });
+  note(s, `You posted the ${ROLE_LABEL[role]} role.`);
+  return { ok: true };
+}
+
+/** Put the world back the way a saved game left it: the starting cast, plus everyone found since. */
+export function restoreWorld(s: GameState): void {
+  installWorld(s.seed);
+  registerPeople(s.found);
+}
+
+export const SEARCH_SIZE = 4;
+
+/**
+ * Go looking for people who are not in your world yet. It takes a block of your day, and it never
+ * runs dry: whoever you look for, wherever, a few new people turn up. They start as strangers.
+ */
+export function prospect(s: GameState, type: CharState["type"], sub: string, city: string): ActionResult & { ids?: string[] } {
+  if (s.status !== "playing") return { ok: false, error: "This run is over." };
+  if (s.focus <= 0) return { ok: false, error: "No time left today. End the day first." };
+  const place = city.replace(/[^\p{L}\p{N} .,'’-]/gu, "").trim().slice(0, 28);
+  s.focus -= 1;
+  const w = generateWorld(s.seed, { index: s.searches, type, sub, city: place, n: SEARCH_SIZE, taken: PROFILES.map((p) => p.name) });
+  s.searches += 1;
+  // Most strangers know nobody you know. Now and then one of them knows someone in the same trade and town.
+  for (const p of w.profiles) {
+    const near = PROFILES.filter((o) => o.type === p.type && o.city === p.city && o.id !== p.id);
+    if (near.length && hashNoise(s.seed, `tie:${p.id}`) < 0.5) p.knows.push(near[Math.floor(hashNoise(s.seed, `tie2:${p.id}`) * near.length)]!.id);
+  }
+  registerPeople(w.profiles);
+  for (const p of w.profiles) {
+    s.found.push(p);
+    s.chars[p.id] = w.states[p.id]!;
+    s.threads[p.id] = [];
+    const c = s.chars[p.id]!;
+    if (c.type === "candidate" && c.deadlineDay > 0) {
+      c.deadlineDay += s.day;
+      s.events.push({ id: sel.newId(s, "e"), type: "deadline_warning", day: c.deadlineDay - 6, charId: c.id });
+      s.events.push({ id: sel.newId(s, "e"), type: "deadline", day: c.deadlineDay, charId: c.id });
+    }
+  }
+  return { ok: true, ids: w.profiles.map((p) => p.id) };
+}
+
+/** People this person knows and could still usefully introduce you to. */
+export function introTargets(s: GameState, charId: string): string[] {
+  return PROFILE_BY_ID[charId]!.knows.filter((id) => s.chars[id] && openToIntro(s.chars[id]!));
+}
+
+/** People you are already talking to who know this person. */
+export function pathsTo(s: GameState, targetId: string): string[] {
+  return PROFILE_BY_ID[targetId]!.knows.filter((id) => s.chars[id] && canAskIntro(s.chars[id]!));
 }
 
 export type ActionResult = { ok: true } | { ok: false; error: string };

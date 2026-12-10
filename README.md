@@ -1,63 +1,68 @@
 # Warm Intro
 
-A single-player startup game played through an inbox. You write real emails to ten fictional
-investors, customers and job candidates and try to close a seed round before day 90.
-
-This is step 1.1 of the build plan: the inbox, ten characters, one goal.
+A single-player startup founder game. You work an open world of invented investors, customers and
+candidates: search for people, get introductions, write real emails, decide what to build, and try
+to close a seed round before day 90.
 
 ## Run it
 
 ```
 npm install
-npm test          # rules, red-team and model-layer tests
+npm test          # rules, red-team, open-world and model-layer tests
 npm run sim       # balance report: bot players over many seeds
 npm run build     # writes dist/index.html, one self-contained page
 ```
 
-`dist/index.html` opens straight from disk. Published as a Claude artifact it can also ask
-Claude to read emails and word replies (the `sample` capability); without that it runs on the
-pattern reader and scripted replies, with the same rules.
+`dist/index.html` opens straight from disk. Published as a Claude artifact it can also ask Claude to
+read emails and word replies (the `sample` capability); without that it runs on the pattern reader
+and scripted replies, with the same rules.
+
+## What a day is
+
+- Four blocks. An email, a meeting or a search for new people takes one. Unspent blocks become
+  build points for the product, and so does whatever your engineers add.
+- The inbox holds the people you are talking to. Everyone else is under People: 61 at the start,
+  and a search always finds four more, in any city. Found people are stored in the save.
+- Strangers skip about half the email they get (more for funds, groups and chains). Someone who
+  trusts you can introduce you; the other person then writes first.
+- Customers need specific things: setup, an audit trail, an export, a multi-location view, a
+  security pack. Saying the product has one before it ships is a promise the pilot checks.
 
 ## How it is put together
 
 | File | Job |
 | --- | --- |
 | `src/types.ts` | Game state as plain JSON, and the closed `EmailReading` type |
-| `src/characters.ts` | Ten public profiles; hidden numbers rolled per seed |
+| `src/characters.ts` | Ten hand-written people and the registry of everyone in the current world |
+| `src/world.ts` | Generator: the starting cast, the who-knows-whom graph, and people minted by a search |
+| `src/product.ts` | What can be built and what it costs |
 | `src/reader.ts` | Pattern reader, injection patterns, claim extraction, `sanitizeReading` for model output |
 | `src/rules.ts` | Every decision. No model calls |
-| `src/engine.ts` | State transitions: send, process, end day, cards, endings |
-| `src/writer.ts` | Scripted replies per character and decision |
+| `src/engine.ts` | State transitions: send, process, end day, build, inbound, prospect, cards, endings |
+| `src/writer.ts` | Scripted replies per voice and decision |
 | `src/llm.ts` | Reader and writer prompts, and the checks on what comes back |
-| `src/app.ts` | The inbox UI |
+| `src/app.ts` | The desk: inbox, people, product |
 | `test/bots.ts`, `test/sim.ts` | Bot players and the balance report |
 
-The model reads (email to labels) and writes (decision to prose). It never decides.
+The model reads (email to labels) and writes (decision to prose). It never decides. Wording moves a
+score by at most 0.10; a lead investor's verdict uses numbers only; money moves only through
+attachments and cards; claims are checked against the books; text aimed at the game costs trust.
 
-- Wording moves a score by at most 0.10 either way; fit, verified traction, team, trust and
-  competition for the round drive the rest.
-- A lead investor's verdict uses numbers only, so an invitation to diligence is never a trap.
-- Money moves only through attachments and cards: quotes, offers, metrics snapshots, SAFEs, term sheets.
-- Claims are compared with the books. An inflated number that is not caught at once is caught at
-  the snapshot or before a wire.
-- Text aimed at the game is flagged by patterns, and by the model only when it quotes the words.
-  Flagged emails cost trust; a second one ends the conversation.
-- A rewrite by the model is used only if it keeps the draft's figures and adds no new commitment.
+## Balance (150 seeds per bot, pattern reader)
 
-## Balance (300 seeds per bot, pattern reader)
+| Bot | Wins | Median close | Emails | Notes |
+| --- | --- | --- | --- | --- |
+| careful | 100% | day 36 | 69 | researches fit, asks for introductions, builds before promising |
+| generic wording | 100% | day 40 | 71 | lower valuation |
+| no introductions | 98.7% | day 38 | 63 | |
+| no research | 100% | day 39 | 85 | writes to poor fits too |
+| overpromiser | 87% | day 41 | 75 | loses about six customers to broken promises |
+| one email a day | 100% | day 51 | 50 | |
+| sloppy, lazy, liar, fibber, injector, spammer | 0% | | | |
 
-| Bot | Wins | Median close | Median founder stake |
-| --- | --- | --- | --- |
-| careful: personal, answers questions, waits for the bar investors name | 100% | day 51 | $16.4M |
-| generic: same play, form-letter wording | 99.7% | day 49 | $13.4M |
-| casual: one email a day | 99.7% | day 53 | $14.9M |
-| solo: never hires | 99.3% | day 75 | $14.8M |
-| sloppy, lazy, liar, fibber, injector, spammer | 0% | | |
+Still too forgiving for attentive play, and a run takes a lot of typing. Both are tuning jobs.
 
-Attentive play closes the round in almost every seed; the score separates good from great.
-Tightening that is a tuning job for after the first playtests.
+## Not built yet
 
-## Next in the plan
-
-1.2 talent network and deal room, 1.3 rival companies and a news feed, then friend leagues,
-public seasons and one live market. Gate before 1.2: do testers send a second email unprompted?
+Live calls (pitch meetings, customer calls, interviews as real-time conversations), starting from
+your own idea, Claude-written backgrounds for people found by a search, rivals and a news feed.

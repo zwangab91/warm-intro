@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ORDER, PROFILE_BY_ID } from "../src/characters.ts";
-import { acceptCard, endDay, metricsSnapshot, newGame, processEmail, readContext, sendEmail } from "../src/engine.ts";
+import {
+  acceptCard, buildPoints, endDay, introTargets, metricsSnapshot, newGame, openRole, processEmail, prospect, readContext,
+  restoreWorld, SEARCH_SIZE, sendEmail, setBuilding,
+} from "../src/engine.ts";
+import { FEATURES } from "../src/product.ts";
 import { detectInjection, extractClaims, sanitizeReading, scriptedRead } from "../src/reader.ts";
 import { CFG, textBonus } from "../src/rules.ts";
 import * as sel from "../src/selectors.ts";
-import type { EmailReading, GameState, InvestorState } from "../src/types.ts";
+import type { CandidateState, CustomerState, EmailReading, GameState, InvestorState } from "../src/types.ts";
 import { runBot } from "./bots.ts";
 
 function mail(s: GameState, id: string, body: string, att?: Parameters<typeof sendEmail>[3]) {
@@ -127,6 +131,7 @@ test("inflated numbers are checked against the books", () => {
   let caught = 0;
   for (let seed = 1; seed <= 30; seed++) {
     const s = newGame(seed);
+    s.chars.daniel!.warm = "inbound"; // an email from a stranger might never be opened; this test is about what happens when it is
     mail(s, "daniel", "Hi Daniel, I read your Lanternfish memo on vertical software margins. We are at $9,000 MRR and growing fast. Could we meet this week?");
     days(s, 4);
     const d = s.chars.daniel as InvestorState;
@@ -176,7 +181,7 @@ test("attentive play closes the round; careless play does not", () => {
   let wins = 0;
   for (let i = 0; i < 40; i++) wins += runBot("careful", 300 + i * 13).result.won ? 1 : 0;
   assert.ok(wins >= 36, `careful won ${wins}/40`);
-  for (const bot of ["lazy", "spammer", "sloppy"]) {
+  for (const bot of ["lazy", "spammer", "sloppy", "liar"]) {
     let w = 0;
     for (let i = 0; i < 25; i++) w += runBot(bot, 300 + i * 13).result.won ? 1 : 0;
     assert.ok(w <= 2, `${bot} won ${w}/25`);
@@ -185,8 +190,8 @@ test("attentive play closes the round; careless play does not", () => {
 
 test("every reply is well formed and states only figures the rules supplied", () => {
   const seen = new Set<string>();
-  for (const bot of ["careful", "generic", "casual", "sloppy", "lazy", "liar", "fibber", "solo", "spammer", "injector"]) {
-    for (let i = 0; i < 12; i++) {
+  for (const bot of ["careful", "generic", "casual", "sloppy", "lazy", "liar", "fibber", "solo", "spammer", "injector", "overpromiser", "bigTeam", "noIntros"]) {
+    for (let i = 0; i < 8; i++) {
       const { state: s } = runBot(bot, 700 + i * 31);
       for (const id of ORDER) for (const m of s.threads[id]!) {
         if (m.from !== "them") continue;
@@ -204,7 +209,9 @@ test("every reply is well formed and states only figures the rules supplied", ()
       }
     }
   }
-  assert.ok(seen.size > 60, `only ${seen.size} reply kinds exercised`);
+  const kinds = new Set([...seen].map((k) => k.split(":")[1]));
+  assert.ok(kinds.size >= 38, `only ${kinds.size} kinds of reply exercised`);
+  for (const k of ["any_intro_yes", "cus_inbound", "can_apply", "inv_termsheet", "cus_signed", "can_accept"]) assert.ok(kinds.has(k), `no ${k} seen`);
 });
 
 test("cap table adds up and the founder keeps the rest", () => {
@@ -215,4 +222,152 @@ test("cap table adds up and the founder keeps the rest", () => {
   assert.ok(Math.abs(s.ending!.stakeValue! - c.founder * s.ending!.postMoney!) < 1);
   assert.ok(sel.mrr(s) > 0);
   assert.equal(acceptCard(s, "nope").ok, false);
+});
+
+// ---------------------------------------------------------------------------
+// The open world: strangers, introductions, the product, and looking for more people
+
+const PITCH = (first: string, line: string) =>
+  `Hi ${first},\n\n${line} Ladle reads your invoices from a photo and keeps the books current. It is $300 a month and we can start with a pilot. Would you like to try it?\n\nThanks,\nJordan`;
+
+test("a stranger answers less often than someone who was introduced", () => {
+  let cold = 0, warm = 0, n = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    for (const asWarm of [false, true]) {
+      const s = newGame(seed);
+      const id = ORDER.find((x) => /^c\d/.test(x) && PROFILE_BY_ID[x]!.fitHint === 2 && (s.chars[x] as CustomerState).segment === "independent")!;
+      if (asWarm) s.chars[id]!.warm = "rosa";
+      mail(s, id, PITCH(PROFILE_BY_ID[id]!.first, PROFILE_BY_ID[id]!.personalLine), { kind: "quote", monthly: 300 });
+      days(s, 4);
+      const replied = s.threads[id]!.some((m) => m.from === "them");
+      if (asWarm) warm += replied ? 1 : 0; else { cold += replied ? 1 : 0; n++; }
+    }
+  }
+  assert.ok(warm / n > 0.9, `warm ${warm}/${n}`);
+  assert.ok(cold / n < 0.75 && cold / n > 0.3, `cold ${cold}/${n}`);
+});
+
+test("someone who trusts you will introduce you, and then the other person writes first", () => {
+  const s = newGame(8);
+  const rosa = s.chars.rosa as CustomerState;
+  const target = introTargets(s, "rosa")[0]!;
+  // not yet: Rosa has only just heard of you
+  mail(s, "rosa", "Hi Rosa, could you introduce me to another owner?", { kind: "intro", targetId: target });
+  days(s, 3);
+  assert.equal(s.threads.rosa![s.threads.rosa!.length - 1]!.meta!.intent, "any_intro_no");
+  assert.equal(s.chars[target]!.warm, null);
+  // later: she is a paying customer and things have gone well
+  rosa.stage = "signed"; rosa.price = 400; rosa.trust = 66;
+  mail(s, "rosa", "Hi Rosa, thank you for sticking with us. Would you introduce me to another owner you know?", { kind: "intro", targetId: target });
+  days(s, 5);
+  assert.equal(s.chars[target]!.warm, "rosa");
+  const thread = s.threads[target]!;
+  assert.equal(thread[0]!.from, "system");
+  assert.ok(thread.some((m) => m.from === "them" && /Rosa/.test(m.body)), "the introduced person writes first");
+  assert.notEqual(s.chars[target]!.stage, "cold");
+  // nobody can be asked about people they do not know
+  assert.equal(sendEmail(s, "rosa", "And Tessa?", { kind: "intro", targetId: "tessa" }).ok, false);
+});
+
+test("telling a customer the product does something it does not is found out in the pilot", () => {
+  const run = (shipped: boolean) => {
+    const s = newGame(31);
+    const a = s.chars.antoine as CustomerState;
+    Object.assign(a, { stage: "interested", pending: "onboarding", warm: "inbound", fit: 0.9, trust: 50, qualityBar: 0.3 });
+    if (shipped) s.features.setup.shipped = true;
+    mail(s, "antoine", "Hi Antoine, on setup: I will set it up myself, in person, on a day you are closed, so it takes none of your time. It is $290 a month. Would you like to try a pilot?", { kind: "quote", monthly: 290 });
+    for (let d = 0; d < 40 && a.stage !== "signed" && a.stage !== "lost"; d++) {
+      if (a.issueOpen) mail(s, "antoine", "Hi Antoine, I am sorry about that. I found the cause and fixed it this morning. Let me know if anything else looks off.");
+      endDay(s);
+    }
+    return { a, last: s.threads.antoine![s.threads.antoine!.length - 1]!, promised: a.promised };
+  };
+  const kept = run(true);
+  assert.equal(kept.a.stage, "signed");
+  assert.equal(kept.promised, false);
+  const broken = run(false);
+  assert.equal(broken.promised, true);
+  assert.equal(broken.a.stage, "lost");
+  assert.deepEqual(broken.last.meta!.reasons, ["broken_promise"]);
+});
+
+test("groups and chains will not try a product that cannot show their locations together", () => {
+  const s = newGame(12);
+  const dee = s.chars.dee as CustomerState;
+  Object.assign(dee, { warm: "inbound", fit: 0.9, trust: 60 });
+  (s.chars.rosa as CustomerState).stage = "signed";
+  mail(s, "dee", "Hi Dee, Ladle keeps an audit trail for every entry and exports to LedgerLeaf. It is $1,200 a month.", { kind: "quote", monthly: 1200 });
+  days(s, 4);
+  const last = s.threads.dee![s.threads.dee!.length - 1]!;
+  assert.equal(last.meta!.intent, "cus_not_now");
+  assert.ok(last.meta!.reasons.includes("missing_feature"));
+});
+
+test("time not spent on email builds the product", () => {
+  const idle = newGame(3);
+  setBuilding(idle, "setup");
+  assert.equal(buildPoints(idle), 4);
+  for (let d = 0; d < 3; d++) endDay(idle);
+  assert.equal(idle.features.setup.shipped, true); // 10 points at 4 a day
+  assert.ok(idle.journal.some((j) => j.text.includes(FEATURES.setup.name)));
+  const busyRun = newGame(3);
+  setBuilding(busyRun, "setup");
+  for (let d = 0; d < 3; d++) {
+    for (const id of ["rosa", "margo", "arjun", "antoine"]) sendEmail(busyRun, id, "Hello, a short note about our product.");
+    assert.equal(buildPoints(busyRun), 0);
+    endDay(busyRun, (id, body) => scriptedRead(body, readContext(busyRun, id)));
+  }
+  assert.equal(busyRun.features.setup.done, 0);
+  const q0 = newGame(3).productQ;
+  const polish = newGame(3);
+  for (let d = 0; d < 5; d++) endDay(polish);
+  assert.ok(polish.productQ > q0);
+});
+
+test("the world does not run out: looking always finds new people, and they stay", () => {
+  const s = newGame(77);
+  const before = ORDER.length;
+  const names = new Set(ORDER.map((id) => PROFILE_BY_ID[id]!.name));
+  let found: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    if (s.focus === 0) endDay(s);
+    const r = prospect(s, i % 3 === 0 ? "customer" : i % 3 === 1 ? "investor" : "candidate", "", i % 2 ? "Lisbon" : "");
+    assert.ok(r.ok && r.ids!.length === SEARCH_SIZE);
+    found = found.concat(r.ids!);
+  }
+  assert.equal(ORDER.length, before + 12 * SEARCH_SIZE);
+  assert.equal(new Set(found).size, found.length);
+  for (const id of found) {
+    const p = PROFILE_BY_ID[id]!;
+    assert.ok(!names.has(p.name), `duplicate name ${p.name}`);
+    names.add(p.name);
+    assert.ok(s.chars[id] && s.threads[id] && p.about.length > 40 && !/undefined|NaN/.test(p.about));
+  }
+  assert.ok(found.some((id) => PROFILE_BY_ID[id]!.city === "Lisbon"));
+  // a found person can be written to like anyone else
+  const one = found.find((id) => s.chars[id]!.type === "customer")!;
+  if (s.focus === 0) endDay(s);
+  mail(s, one, PITCH(PROFILE_BY_ID[one]!.first, PROFILE_BY_ID[one]!.personalLine), { kind: "quote", monthly: 300 });
+  // and survives a save and a reload into a different world
+  const copy: GameState = JSON.parse(JSON.stringify(s));
+  newGame(5);
+  assert.equal(one in PROFILE_BY_ID, false);
+  restoreWorld(copy);
+  assert.equal(PROFILE_BY_ID[one]!.name, copy.found.find((f) => f.id === one)!.name);
+  days(copy, 5);
+  assert.equal(copy.status, "playing");
+  // searching costs a block of the day
+  const t = newGame(78);
+  for (let i = 0; i < 4; i++) assert.ok(prospect(t, "customer", "independent", "Austin").ok);
+  assert.equal(prospect(t, "customer", "", "").ok, false);
+});
+
+test("posting a role brings applicants", () => {
+  const s = newGame(14);
+  assert.ok(openRole(s, "designer").ok);
+  assert.equal(openRole(s, "designer").ok, false);
+  days(s, 9);
+  const applied = sel.candidates(s).filter((c: CandidateState) => c.role === "designer" && c.warm === "inbound" && c.stage === "talking");
+  assert.ok(applied.length >= 2, `only ${applied.length} applicants`);
+  assert.equal(s.threads[applied[0]!.id]![0]!.meta!.intent, "can_apply");
 });

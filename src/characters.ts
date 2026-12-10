@@ -1,25 +1,17 @@
-// The ten people on the other side of the inbox. Everything here is fiction:
-// invented people, invented companies. Public profiles are fixed; hidden numbers are rolled per run.
+// The cast. Ten people are written by hand; the rest of the world is generated per run (world.ts).
+// Everything here is fiction: invented people, invented companies.
 
 import type {
   CandidateState, CharState, CharType, CustomerState, InvestorState, Topic,
 } from "./types.ts";
 import { type HasRng, randInt, randRange, roundTo } from "./rng.ts";
+import { buildGraph, CONCERN_FEATURE, generateWorld, type World, type WorldProfile } from "./world.ts";
 
-export interface CharacterProfile {
-  id: string;
-  type: CharType;
-  name: string;
-  first: string;
-  role: string;
-  org: string;
-  about: string; // public: what the player can read on the contact card
-  hooks: string[]; // lowercase phrases; mentioning them counts as a personal touch
-  voice: string; // how they write, for the language-model writer
-  signoff: string;
-}
+export type CharacterProfile = WorldProfile;
 
-export const PROFILES: CharacterProfile[] = [
+type Authored = Omit<WorldProfile, "voiceId" | "tags" | "city" | "knows" | "fitHint" | "personalLine">;
+
+const AUTHORED: Authored[] = [
   {
     id: "margo", type: "investor", name: "Margo Okafor-Lindqvist", first: "Margo",
     role: "Angel investor", org: "ex-COO, Parcelhop",
@@ -112,20 +104,79 @@ export const PROFILES: CharacterProfile[] = [
   },
 ];
 
-export const PROFILE_BY_ID: Record<string, CharacterProfile> = Object.fromEntries(
-  PROFILES.map((p) => [p.id, p]),
-);
+// [tags, city, what a careful reader would conclude about fit, a line that shows the profile was read]
+const AUTHORED_EXTRA: Record<string, [string[], string, 0 | 1 | 2, string]> = {
+  margo: [["Angel", "small-business software", "operations"], "San Francisco", 2, "You ran operations at Parcelhop, so you know what unglamorous small business software has to do."],
+  daniel: [["Seed fund", "vertical software", "overlooked industries"], "San Francisco", 2, "Your Lanternfish memo on vertical software margins is why I am writing to you about boring software for an overlooked industry."],
+  tessa: [["Multi-stage fund", "AI infrastructure"], "San Francisco", 0, "I know Halcyon is known for AI infrastructure and that you move when a round is competitive."],
+  arjun: [["Engineer", "Senior backend engineer", "Mesa Systems"], "Oakland", 2, "Your open-source OCR library for receipts is the reason I am writing, and Mesa's reconciliation work is the closest thing to what we do."],
+  chloe: [["Sales", "Regional sales lead", "Griddle POS"], "Oakland", 2, "You sold Griddle POS to independent restaurants door to door, so you know every owner we want."],
+  sam: [["Designer", "Product designer", "Freelance"], "Berkeley", 2, "Your kitchen display screens and the clinic check-in app, built for people on their feet, are why I thought of you."],
+  rosa: [["Independent", "Oakland", "Books are a pain"], "Oakland", 2, "Three Sisters has three taquerias and a commissary, and I know the invoices pile up until midnight."],
+  antoine: [["Independent", "San Francisco", "Getting by"], "San Francisco", 1, "At Maison Sato, a 38-seat tasting menu room, your time is the one thing that cannot be wasted, and I know you track food cost on paper."],
+  dee: [["Group, 9 locations", "San Jose", "Books are a pain"], "San Jose", 1, "Big Fork runs nine locations and you close the books in LedgerLeaf yourself, so I know nothing gets past you."],
+  bao: [["Chain, 22 locations", "Sacramento", "Books are a pain"], "Sacramento", 2, "Fernhill has 22 franchise cafés in three states, and variance between locations is exactly where we help."],
+};
 
-export const ORDER: string[] = PROFILES.map((p) => p.id);
+/** Everyone in the current world. These are filled in place by installWorld. */
+export const PROFILES: CharacterProfile[] = [];
+export const PROFILE_BY_ID: Record<string, CharacterProfile> = {};
+export const ORDER: string[] = [];
+
+let world: World = { profiles: [], states: {} };
+
+/** Populate the starting world for a seed. The same seed always gives the same people and the same ties. */
+export function installWorld(seed: number): void {
+  world = generateWorld(seed);
+  const authored: CharacterProfile[] = AUTHORED.map((a) => {
+    const [tags, city, fitHint, personalLine] = AUTHORED_EXTRA[a.id]!;
+    return { ...a, voiceId: a.id, tags, city, knows: [], fitHint, personalLine };
+  });
+  const all = [...authored, ...world.profiles];
+  buildGraph(seed, all);
+  const by = Object.fromEntries(all.map((p) => [p.id, p]));
+  const tie = (a: string, b: string) => {
+    if (!by[a]!.knows.includes(b)) by[a]!.knows.push(b);
+    if (!by[b]!.knows.includes(a)) by[b]!.knows.push(a);
+  };
+  tie("margo", "daniel");
+  tie("daniel", "tessa");
+  tie("rosa", "chloe");
+  PROFILES.length = 0;
+  PROFILES.push(...all);
+  ORDER.length = 0;
+  ORDER.push(...all.map((p) => p.id));
+  for (const k of Object.keys(PROFILE_BY_ID)) delete PROFILE_BY_ID[k];
+  Object.assign(PROFILE_BY_ID, by);
+}
+installWorld(1);
+
+/** Add people who were found during play (or restored from a save) to the world. */
+export function registerPeople(list: CharacterProfile[]): void {
+  for (const p of list) {
+    if (!PROFILE_BY_ID[p.id]) {
+      PROFILES.push(p);
+      ORDER.push(p.id);
+      PROFILE_BY_ID[p.id] = p;
+    }
+    for (const k of p.knows) {
+      const o = PROFILE_BY_ID[k];
+      if (o && !o.knows.includes(p.id)) o.knows.push(p.id);
+    }
+  }
+}
+
+export { generateWorld };
 
 function base(id: string, type: CharType, trust: number, speed: [number, number], diligence: number) {
   return {
     id, type, trust, unanswered: 0, lastEmailDay: 0, pendingReplyId: null, pending: null as Topic | "metrics" | null,
     blocked: false, mutedUntil: 0, injections: 0, softPass: null, noChangeCount: 0, speed, diligence, contacted: false,
+    warm: null as string | null, introsGiven: 0,
   };
 }
 
-/** Roll the hidden side of every character for one run. */
+/** Roll the hidden side of every character for one run. Call installWorld(seed) first. */
 export function rollCharacters(s: HasRng): Record<string, CharState> {
   const margo: InvestorState = {
     ...base("margo", "investor", 46, [1, 2], 0.35), type: "investor", stage: "cold", lead: false,
@@ -135,13 +186,13 @@ export function rollCharacters(s: HasRng): Record<string, CharState> {
   };
   const daniel: InvestorState = {
     ...base("daniel", "investor", 40, [2, 3], 0.85), type: "investor", stage: "cold", lead: true,
-    thesisFit: randRange(s, 0.72, 0.88), bar: roundTo(randRange(s, 2000, 2700), 100),
+    thesisFit: randRange(s, 0.72, 0.88), bar: roundTo(randRange(s, 3600, 4600), 100),
     check: roundTo(randRange(s, 2.6e6, 3.4e6), 0.1e6), anchorPost: roundTo(randRange(s, 16e6, 20e6), 0.5e6),
     flex: randRange(s, 0.1, 0.18), fomo: 0.8, question: "traction", claimedMrr: 0, lieOpen: false, caughtLie: false, hasMetricsDay: 0, meetingDay: 0,
   };
   const tessa: InvestorState = {
     ...base("tessa", "investor", 34, [1, 2], 0.6), type: "investor", stage: "cold", lead: true,
-    thesisFit: randRange(s, 0.28, 0.42), bar: roundTo(randRange(s, 3200, 4200), 100),
+    thesisFit: randRange(s, 0.28, 0.42), bar: roundTo(randRange(s, 6000, 7500), 100),
     check: roundTo(randRange(s, 3.6e6, 4.4e6), 0.1e6), anchorPost: roundTo(randRange(s, 21e6, 26e6), 0.5e6),
     flex: randRange(s, 0.14, 0.24), fomo: 2.2, question: "round", claimedMrr: 0, lieOpen: false, caughtLie: false, hasMetricsDay: 0, meetingDay: 0,
   };
@@ -150,21 +201,21 @@ export function rollCharacters(s: HasRng): Record<string, CharState> {
     ...base("arjun", "candidate", 44, [1, 2], 0.5), type: "candidate", stage: "cold", role: "engineer",
     salaryAsk: roundTo(randRange(s, 155_000, 172_000), 1_000), minSalary: roundTo(randRange(s, 112_000, 124_000), 1_000),
     equityAsk: roundTo(randRange(s, 1.3, 1.8), 0.05), wSalary: 0.5, riskMinRunway: 3,
-    deadlineDay: randInt(s, 34, 42), question: "runway", questionAnswered: false, motivator: "tech", pitched: false, readySent: false, offersRejected: 0,
+    deadlineDay: randInt(s, 34, 42), question: "runway", questionAnswered: false, motivator: "tech", pitched: false, readySent: false, offersRejected: 0, skill: 1,
     salary: 0, equityPct: 0, hiredDay: 0,
   };
   const chloe: CandidateState = {
     ...base("chloe", "candidate", 48, [1, 2], 0.3), type: "candidate", stage: "cold", role: "sales",
     salaryAsk: roundTo(randRange(s, 112_000, 126_000), 1_000), minSalary: roundTo(randRange(s, 88_000, 98_000), 1_000),
     equityAsk: roundTo(randRange(s, 0.5, 0.75), 0.05), wSalary: 0.72, riskMinRunway: 2,
-    deadlineDay: randInt(s, 48, 60), question: "product", questionAnswered: false, motivator: "salary", pitched: false, readySent: false, offersRejected: 0,
+    deadlineDay: randInt(s, 48, 60), question: "product", questionAnswered: false, motivator: "salary", pitched: false, readySent: false, offersRejected: 0, skill: 1,
     salary: 0, equityPct: 0, hiredDay: 0,
   };
   const sam: CandidateState = {
     ...base("sam", "candidate", 46, [1, 3], 0.3), type: "candidate", stage: "cold", role: "designer",
     salaryAsk: roundTo(randRange(s, 98_000, 110_000), 1_000), minSalary: roundTo(randRange(s, 76_000, 86_000), 1_000),
     equityAsk: roundTo(randRange(s, 0.4, 0.6), 0.05), wSalary: 0.6, riskMinRunway: 4,
-    deadlineDay: 0, question: "mission", questionAnswered: false, motivator: "mission", pitched: false, readySent: false, offersRejected: 0,
+    deadlineDay: 0, question: "mission", questionAnswered: false, motivator: "mission", pitched: false, readySent: false, offersRejected: 0, skill: 1,
     salary: 0, equityPct: 0, hiredDay: 0,
   };
 
@@ -174,13 +225,17 @@ export function rollCharacters(s: HasRng): Record<string, CharState> {
     fit: randRange(s, fit[0], fit[1]), budget: roundTo(randRange(s, budget[0], budget[1]), 10),
     concern, concernResolved: false, qualityBar, refsNeeded, price: 0, pilotDays: randInt(s, pilotDays[0], pilotDays[1]),
     issueOpen: false, issueHandled: false, extended: false,
+    segment: refsNeeded === 0 ? "independent" : refsNeeded > 1 ? "chain" : "group",
+    needs: [...(CONCERN_FEATURE[concern] ? [CONCERN_FEATURE[concern]!] : []), ...(refsNeeded === 0 ? [] : ["multi" as const])],
+    promised: false,
   });
   const rosa = cus("rosa", 52, [1, 2], [0.8, 0.95], [400, 520], "price", 0.3, [8, 10], 0.2, 0);
   const antoine = cus("antoine", 36, [2, 3], [0.5, 0.7], [300, 420], "onboarding", 0.36, [10, 12], 0.3, 0);
   const dee = cus("dee", 38, [2, 3], [0.45, 0.85], [1200, 1600], rand2(s) ? "accuracy" : "integration", 0.45, [12, 15], 0.7, 1);
   const bao = cus("bao", 40, [2, 4], [0.6, 0.8], [2000, 2800], "security", 0.55, [14, 18], 0.6, 1.5);
 
-  return { margo, daniel, tessa, arjun, chloe, sam, rosa, antoine, dee, bao };
+  const generated: Record<string, CharState> = JSON.parse(JSON.stringify(world.states));
+  return { margo, daniel, tessa, arjun, chloe, sam, rosa, antoine, dee, bao, ...generated };
 }
 
 function rand2(s: HasRng): boolean {

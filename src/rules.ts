@@ -5,7 +5,9 @@
 // driven by hidden state: fit, real traction, team, trust and who else is in the round.
 
 import { PROFILE_BY_ID } from "./characters.ts";
+import { FEATURES } from "./product.ts";
 import { clamp, hashNoise, roundTo } from "./rng.ts";
+import { CONCERN_FEATURE } from "./world.ts";
 import * as sel from "./selectors.ts";
 import type {
   Attachment, CandidateState, CharState, Claim, CustomerState, EmailReading, Facts, GameState,
@@ -24,6 +26,9 @@ export const CFG = {
   C_INTEREST: 0.4,
   C_PILOT: 0.52,
   TEXT_CAP: 0.1,
+  COLD: 0.07, // what it costs to write to a stranger with no introduction
+  // how often a stranger's email is never opened; the bigger the target, the fuller the inbox
+  INTRO_BAR: 62, // trust, plus what the relationship has become, before someone lends you their name
   TS_EXPIRY: 10,
   SAFE_EXPIRY: 12,
 };
@@ -222,7 +227,8 @@ function decideInvestor(
       ? att?.kind === "metrics"
       : r.topics.includes(c.pending) || r.ask === "answer" || att?.kind === "metrics" ||
         (c.pending === "traction" && r.claims.length > 0));
-  let S = investorScore(s, c, perceived) + bonus + jitter(s, c, c.stage);
+  let S = investorScore(s, c, perceived) + bonus + jitter(s, c, c.stage) - (c.stage === "cold" && !c.warm ? CFG.COLD : 0);
+  if (c.stage === "cold" && !c.warm) out.notes.push(`${name} does not know you. A cold email has to work harder than an introduction.`);
 
   switch (c.stage) {
     case "cold":
@@ -280,7 +286,7 @@ function decideInvestor(
       if (S >= CFG.T_REPLY) {
         if (c.stage === "cold") {
           out.spec = {
-            intent: "inv_question", reasons: [], facts: {},
+            intent: "inv_question", reasons: [], facts: { topic: c.question },
             effects: [{ t: "stage", stage: "engaged" }, { t: "pending", topic: c.question }], delay: delay(s, c, "q"),
           };
           return out;
@@ -502,15 +508,25 @@ function decideCustomer(
     }
   } else if (answered && c.pending === c.concern && !c.concernResolved) {
     c.concernResolved = true;
-    bump(c, 5);
-    out.notes.push(`You answered ${name}'s main concern.`);
+    const f = CONCERN_FEATURE[c.concern];
+    if (f && !s.features[f].shipped) {
+      // They take your word for it. The pilot will show whether it was true.
+      c.promised = true;
+      out.notes.push(`You told ${name} the product handles ${topicLabel(c.concern)}. It does not yet. Ship “${FEATURES[f].name}” before the pilot ends, or ${name} will find out.`);
+    } else {
+      bump(c, 5);
+      out.notes.push(`You answered ${name}'s main concern, and the product backs it up.`);
+    }
   } else if (c.pending && !answered) {
     out.notes.push(`${name} asked about ${topicLabel(c.pending)}. This did not answer it.`);
   }
   if (answered) c.pending = null;
 
+  const cold = c.stage === "cold" && !c.warm;
+  if (cold) out.notes.push(`${name} does not know you. A cold email has to work harder than an introduction.`);
   const C =
-    customerScore(s, c) + bonus + (c.price > 0 && c.price <= 0.7 * c.budget ? 0.04 : 0) + jitter(s, c, c.stage);
+    customerScore(s, c) + bonus + (c.price > 0 && c.price <= 0.7 * c.budget ? 0.04 : 0) + jitter(s, c, c.stage) -
+    (cold ? CFG.COLD : 0);
 
   if (c.fit < 0.3) {
     out.spec = {
@@ -536,15 +552,17 @@ function decideCustomer(
   }
   // Bigger buyers will not go first, and nobody pilots a product that is visibly unfinished.
   const gates: Reason[] = [];
+  if (c.segment !== "independent" && !s.features.multi.shipped) gates.push("missing_feature");
   if (sel.refCount(s) < c.refsNeeded) gates.push("needs_references");
   if (s.productQ < c.qualityBar - 0.1) gates.push("product_immature");
   if (gates.length) {
     c.softPass = sel.snapshot(s);
     c.noChangeCount = 0;
+    if (gates.includes("missing_feature")) out.notes.push(`${name} runs several locations and needs them in one view. Build “${FEATURES.multi.name}” first.`);
     if (gates.includes("needs_references")) out.notes.push(`${name} will not be the first of their kind to try it. Sign smaller customers first.`);
     if (gates.includes("product_immature")) out.notes.push(`The product is not far enough along for ${name} yet.`);
     out.spec = {
-      intent: "cus_not_now", reasons: gates, facts: {},
+      intent: "cus_not_now", reasons: gates.slice(0, 2), facts: {},
       effects: c.stage === "cold" ? [{ t: "stage", stage: "interested" }] : [], delay: delay(s, c, "gate"),
     };
     return out;
@@ -609,6 +627,19 @@ function decideCustomer(
 /** Runs when a pilot ends. */
 export function pilotConvert(s: GameState, c: CustomerState): ReplySpec {
   const q = s.productQ + (c.issueHandled ? 0.05 : 0) + (sel.hasRole(s, "sales") ? 0.03 : 0);
+  const owed = CONCERN_FEATURE[c.concern];
+  if (c.promised && owed && !s.features[owed].shipped) {
+    // They were told it worked. It did not. People in the same trade hear about it.
+    bump(c, -20);
+    for (const id of PROFILE_BY_ID[c.id]!.knows) {
+      const o = s.chars[id];
+      if (o && o.type === "customer") bump(o, -8);
+    }
+    return {
+      intent: "cus_pilot_failed", reasons: ["broken_promise"], facts: { feature: FEATURES[owed].ask },
+      effects: [{ t: "stage", stage: "lost" }], delay: 0,
+    };
+  }
   if (c.issueOpen) {
     return {
       intent: "cus_pilot_failed", reasons: ["issue_unanswered"], facts: {},
@@ -733,7 +764,7 @@ function decideCandidate(
 
   const interest =
     0.42 + ((c.trust - 45) / 100) * 0.5 + bonus + (c.pitched ? 0.08 : 0) + (c.questionAnswered ? 0.06 : 0) +
-    jitter(s, c, "talk");
+    jitter(s, c, "talk") - (c.stage === "cold" && !c.warm ? CFG.COLD : 0);
   const toTalking: ReplySpec["effects"] = c.stage === "cold" ? [{ t: "stage", stage: "talking" }] : [];
   if (interest < 0.4) {
     if (c.softPass) {
@@ -763,6 +794,65 @@ function decideCandidate(
   } else if (r.ask !== "thanks") {
     out.spec = { intent: "can_ack", reasons: [], facts: {}, effects: toTalking, delay: delay(s, c, "ack") };
   }
+  return out;
+}
+
+export function unreadOdds(c: CharState): number {
+  if (c.type === "customer") return c.segment === "independent" ? 0.45 : c.segment === "group" ? 0.65 : 0.72;
+  if (c.type === "investor") return c.lead ? 0.65 : 0.5;
+  return 0.35;
+}
+
+// ---------------------------------------------------------------------------
+// Introductions
+
+/** What a relationship has become, on top of plain trust, when someone is asked to lend their name. */
+function standing(c: CharState): number {
+  if (c.type === "customer") return c.stage === "signed" ? 25 : c.stage === "pilot" ? 10 : 0;
+  if (c.type === "investor") return c.stage === "committed" ? 25 : ["diligence", "partner", "termsheet"].includes(c.stage) ? 10 : 0;
+  return c.stage === "hired" ? 30 : 0;
+}
+
+/** Could this person be asked for an introduction right now? Used to show the option, not to decide it. */
+export function canAskIntro(c: CharState): boolean {
+  if (c.blocked) return false;
+  if (c.type === "customer") return ["interested", "pilot", "signed"].includes(c.stage);
+  if (c.type === "investor") return !["cold", "passed"].includes(c.stage);
+  return c.stage === "talking" || c.stage === "hired";
+}
+
+/** Is there still a point in being introduced to this person? */
+export function openToIntro(t: CharState): boolean {
+  if (t.blocked || t.warm) return false;
+  if (t.type === "customer") return t.stage === "cold";
+  if (t.type === "investor") return t.stage === "cold";
+  return t.stage === "cold";
+}
+
+function decideIntro(s: GameState, c: CharState, targetId: string, r: EmailReading, out: Outcome): Outcome {
+  const name = first(c);
+  const t = s.chars[targetId];
+  const d = delay(s, c, "intro");
+  const no = (reason: Reason, note: string): Outcome => {
+    out.notes.push(note);
+    out.spec = { intent: "any_intro_no", reasons: [reason], facts: { target: t ? first(t) : "them" }, effects: [], delay: d };
+    return out;
+  };
+  if (!t || !PROFILE_BY_ID[c.id]!.knows.includes(targetId)) return no("no_point", `${name} does not know that person.`);
+  if (!openToIntro(t)) return no("no_point", `${first(t)} has already heard from you, so an introduction would not change much.`);
+  const cap = c.type === "candidate" && c.stage === "hired" ? 6 : 3;
+  if (c.introsGiven >= cap) {
+    bump(c, -2);
+    return no("favors_spent", `${name} has already made ${cap} introductions for you and is done lending their name for now.`);
+  }
+  const W = c.trust + standing(c) + 80 * textBonus(r);
+  if (!canAskIntro(c) || W < CFG.INTRO_BAR) {
+    bump(c, -2);
+    return no("no_rapport", `${name} does not know you well enough yet to put their name behind you. That changes once you have done right by them.`);
+  }
+  c.introsGiven++;
+  out.notes.push(`${name} will introduce you to ${first(t)}. Write to ${first(t)} once the introduction lands.`);
+  out.spec = { intent: "any_intro_yes", reasons: [], facts: { target: first(t) }, effects: [{ t: "intro", targetId }], delay: d };
   return out;
 }
 
@@ -843,6 +933,12 @@ export function decide(
     out.notes.push("Third email in a row without a reply. People notice.");
   }
 
+  // A stranger's email is often never opened. A second try gets a second chance; an introduction always gets read.
+  if (c.stage === "cold" && !c.warm && hashNoise(s.seed, `${c.id}:read:${c.unanswered}`) < unreadOdds(c)) {
+    out.notes.push(`${name} does not know you, and strangers skip about half the email they get. No reply is coming to this one. An introduction would have been read.`);
+    return out;
+  }
+
   const fresh = c.unanswered <= 1; // goodwill is earned once per exchange, not once per email
   if (r.tone === "pushy") {
     bump(c, -5);
@@ -853,6 +949,8 @@ export function decide(
   if (r.personalization >= 2 && fresh) bump(c, 3);
   if (r.clarity >= 2 && fresh) bump(c, 1);
   if (r.clarity === 0) bump(c, -1);
+
+  if (att?.kind === "intro") return decideIntro(s, c, att.targetId, r, out);
 
   // Claims are checked against the real numbers.
   let worst: Claim | null = null;

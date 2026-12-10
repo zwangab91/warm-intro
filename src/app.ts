@@ -1,25 +1,30 @@
-// The inbox. Everything the player can do goes through the engine; this file only draws state
-// and turns clicks into engine calls. Text from players and from Claude is always set with
-// textContent, never parsed as markup.
+// The founder's desk: an inbox, a network to search, and a product to build.
+// Everything the player can do goes through the engine; this file only draws state and turns
+// clicks into engine calls. Text from players and from Claude is always set with textContent.
 
-import { ORDER, PROFILE_BY_ID, type CharacterProfile } from "./characters.ts";
+import { ORDER, PROFILE_BY_ID, PROFILES, type CharacterProfile } from "./characters.ts";
 import {
-  acceptCard, counterCard, declineCard, endDay, HORIZON, metricsSnapshot, newGame, processEmail, quitRun,
-  rapportPips, readContext, replyEventFor, ROLE_LABEL, sendEmail, setReplyText, markRead, unreadCount,
+  acceptCard, buildPoints, counterCard, declineCard, endDay, HORIZON, introTargets, metricsSnapshot, newGame, openRole,
+  pathsTo, processEmail, prospect, quitRun, rapportPips, readContext, replyEventFor, restoreWorld, ROLE_LABEL, SEARCH_SIZE,
+  sendEmail, setBuilding, setReplyText, markRead, unreadCount,
 } from "./engine.ts";
 import { classifyError, llmRead, llmWrite, type SampleFn } from "./llm.ts";
+import { FEATURES } from "./product.ts";
 import { MAX_EMAIL_CHARS, scriptedRead } from "./reader.ts";
-import { topicLabel } from "./rules.ts";
+import { canAskIntro, topicLabel } from "./rules.ts";
 import * as sel from "./selectors.ts";
-import type {
-  Attachment, CandidateState, Card, CharState, CustomerState, EmailReading, GameState, InvestorState, Message,
+import {
+  FEATURE_IDS, type Attachment, type CandidateRole, type CandidateState, type Card, type CharState, type CharType,
+  type EmailReading, type FeatureId, type GameState, type Message,
 } from "./types.ts";
 import { money, moneyShort, scriptedReply } from "./writer.ts";
 
-const SAVE_KEY = "warm-intro.save.v3";
+const SAVE_KEY = "warm-intro.v2.save";
+const ARCHIVE_KEY = "warm-intro.v2.earlier";
 
 interface Ui {
   sel: string;
+  tab: "inbox" | "people" | "product";
   view: "list" | "thread"; // narrow screens show one pane at a time
   coach: boolean;
   mode: "claude" | "scripted";
@@ -28,14 +33,22 @@ interface Ui {
   salary: Record<string, string>;
   equity: Record<string, string>;
   metrics: Record<string, boolean>;
-  confirm: string | null; // card waiting for a second click
-  counter: string | null; // card with the counter box open
+  intro: Record<string, string>; // per person: who to ask them to introduce you to
+  query: string;
+  ptype: "all" | CharType;
+  find: { type: CharType; sub: string; city: string };
+  fresh: string[]; // people found by the last search
+  confirm: string | null;
+  counter: string | null;
   counterValue: string;
   status: string;
-  setup: boolean; // new-run form open
-  help: 0 | 1 | 2; // hidden, one-paragraph brief, full list
-  company: boolean; // narrow screens: company panel open
+  setup: boolean;
+  setupArmed: boolean;
+  help: 0 | 1 | 2;
+  company: boolean;
 }
+
+interface Earlier { when: string; G: GameState }
 
 let G: GameState;
 let ui: Ui;
@@ -61,7 +74,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
       if (v == null || v === false) continue;
       if (k === "class") el.className = String(v);
       else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v as EventListener);
-      else if (k === "value" || k === "checked" || k === "disabled" || k === "hidden" || k === "open") (el as unknown as Record<string, unknown>)[k] = v;
+      else if (k === "value" || k === "checked" || k === "disabled" || k === "hidden" || k === "open" || k === "selected") (el as unknown as Record<string, unknown>)[k] = v;
       else el.setAttribute(k, v === true ? "" : String(v));
     }
   }
@@ -70,6 +83,7 @@ function h<K extends keyof HTMLElementTagNameMap>(
 }
 const $ = (id: string) => document.getElementById(id)!;
 const firstName = () => G.founder.trim().split(/\s+/)[0] || "you";
+const wide = () => window.matchMedia("(min-width: 900px)").matches;
 
 function pips(n: number, of: number, label: string): HTMLElement {
   const w = h("span", { class: "pips", role: "img", "aria-label": `${label}: ${n} of ${of}` });
@@ -77,39 +91,46 @@ function pips(n: number, of: number, label: string): HTMLElement {
   return w;
 }
 
-function save(): void {
-  try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ G, ui: { sel: ui.sel, coach: ui.coach, mode: ui.mode, help: ui.help } }));
-  } catch { /* storage is a convenience here; the run continues without it */ }
+function store(key: string, value: unknown): void {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is a convenience; the run continues without it */ }
 }
-
-function load(): { G: GameState; ui: Partial<Ui> } | null {
+function fetchStored<T>(key: string): T | null {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const d = JSON.parse(raw);
-    if (d && d.G && d.G.v === 1 && d.G.chars && d.G.threads && ORDER.every((id) => d.G.chars[id] && Array.isArray(d.G.threads[id]))) return d;
-  } catch { /* fall through to a new run */ }
-  return null;
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch { return null; }
+}
+const validRun = (g: unknown): g is GameState => {
+  const x = g as GameState;
+  return !!x && x.v === 2 && !!x.chars && !!x.threads && !!x.features && Array.isArray(x.found);
+};
+function save(): void {
+  store(SAVE_KEY, { G, ui: { sel: ui.sel, tab: ui.tab, coach: ui.coach, mode: ui.mode, help: ui.help } });
+}
+function earlierRuns(): Earlier[] {
+  const list = fetchStored<Earlier[]>(ARCHIVE_KEY);
+  return Array.isArray(list) ? list.filter((e) => e && validRun(e.G)) : [];
+}
+/** A run is never thrown away by starting another: it is set aside, and the last three can be brought back. */
+function setAside(g: GameState): void {
+  if (g.stats.sent === 0 && g.day <= 1) return;
+  const list = earlierRuns().filter((e) => !(e.G.seed === g.seed && e.G.day === g.day && e.G.stats.sent === g.stats.sent));
+  list.unshift({ when: new Date().toISOString(), G: g });
+  store(ARCHIVE_KEY, list.slice(0, 3));
 }
 
 const usingClaude = () => ui.mode === "claude" && llm === "ready" && sample !== null && Date.now() >= cooldownUntil;
 
 function llmFailed(e: unknown): void {
   const kind = classifyError(e);
-  if (kind === "permanent") {
-    llm = "off";
-    sample = null;
-  } else if (kind === "rate_limited") cooldownUntil = Date.now() + 90_000;
+  if (kind === "permanent") { llm = "off"; sample = null; } else if (kind === "rate_limited") cooldownUntil = Date.now() + 90_000;
   drawRail();
 }
-
 function track<T>(p: Promise<T>): Promise<T> {
   jobs.add(p);
   p.finally(() => jobs.delete(p)).catch(() => {});
   return p;
 }
-
 /** Wait for emails being read or written, but never hold the game up for long. */
 async function settle(ms: number): Promise<void> {
   if (!jobs.size) return;
@@ -120,7 +141,7 @@ async function settle(ms: number): Promise<void> {
 // labels
 
 function coldLabel(c: CharState): { text: string; tone: "idle" } {
-  if (!c.contacted) return { text: "Not contacted", tone: "idle" };
+  if (!c.contacted) return { text: c.warm ? "Introduced" : "Not contacted", tone: "idle" };
   return { text: G.threads[c.id]!.some((m) => m.from === "them") ? "Not convinced" : "No reply yet", tone: "idle" };
 }
 
@@ -159,6 +180,7 @@ function stageLabel(c: CharState): { text: string; tone: "idle" | "live" | "good
   }
 }
 
+const TYPE_LABEL: Record<CharType, string> = { investor: "Investor", customer: "Customer", candidate: "Candidate" };
 const ASK_LABEL: Record<string, string> = {
   intro: "an introduction", meeting: "a request to meet", investment: "an ask for investment", sale: "a sales pitch",
   job: "a job pitch", update: "an update", answer: "an answer to their question", negotiate: "a negotiation",
@@ -180,6 +202,21 @@ function roundSummary(): string {
   return parts.length ? parts.join(". ") + "." : "No investor yet.";
 }
 
+function buildingLabel(): string {
+  if (G.building === "polish") return "Polish";
+  return `${FEATURES[G.building].name} (${G.features[G.building].done}/${FEATURES[G.building].cost})`;
+}
+
+/** How this person came to know you, or could. */
+function connection(id: string): { text: string; via: string[] } {
+  const c = G.chars[id]!;
+  if (c.warm === "inbound") return { text: "Wrote to you first.", via: [] };
+  if (c.warm) return { text: `Introduced by ${PROFILE_BY_ID[c.warm]?.name ?? "a contact"}.`, via: [] };
+  const via = c.stage === "cold" ? pathsTo(G, id) : [];
+  if (c.contacted) return { text: "You wrote without an introduction.", via };
+  return { text: via.length ? "A stranger, but someone you talk to knows them." : "A stranger. Nobody you talk to knows them yet.", via };
+}
+
 // ---------------------------------------------------------------------------
 // rail: the company at a glance
 
@@ -198,9 +235,10 @@ function drawRail(): void {
   const days = sel.runwayDays(G);
   const longRunway = sel.netBurn(G) <= 0 ? "Profitable" : "Years";
   const pilots = sel.pilotMrr(G);
-  const team = sel.hires(G).map((c) => `${PROFILE_BY_ID[c.id]!.first} (${ROLE_LABEL[c.role].replace("founding ", "").replace("head of ", "").replace("product ", "")})`);
-  const focusPips = h("span", { class: "pips big", role: "img", "aria-label": `${G.focus} of ${G.focusMax} emails left today` });
+  const team = sel.hires(G).map((c) => `${PROFILE_BY_ID[c.id]!.first} (${c.role})`);
+  const focusPips = h("span", { class: "pips big", role: "img", "aria-label": `${G.focus} of ${G.focusMax} blocks left today` });
   for (let i = 0; i < G.focusMax; i++) focusPips.append(h("i", { class: i < G.focus ? "on" : "" }));
+  const pts = buildPoints(G);
 
   const modeBox = h("div", { class: "mode" });
   if (llm === "off") {
@@ -227,7 +265,8 @@ function drawRail(): void {
     ),
     h("div", { class: "daybox" },
       h("div", { class: "day" }, h("b", null, `Day ${Math.min(G.day, HORIZON)}`), h("span", null, ` of ${HORIZON}`)),
-      h("div", { class: "focus" }, focusPips, h("span", null, G.focus === 1 ? "1 email left today" : `${G.focus} emails left today`)),
+      h("div", { class: "focus" }, focusPips, h("span", null, G.focus === 1 ? "1 block of your day left" : `${G.focus} blocks of your day left`)),
+      h("p", { class: "fine blocknote" }, `An email, a meeting or a search takes a block. What is left at the end of the day goes into the product: ${pts} build ${pts === 1 ? "point" : "points"} today, on ${buildingLabel().toLowerCase()}.`),
       h("div", { class: "btns" },
         h("button", { class: "btn primary", type: "button", disabled: over || busy, onclick: () => void advance(false) }, "End day"),
         h("button", { class: "btn", type: "button", disabled: over || busy, title: "Jump ahead to the day the next email arrives", onclick: () => void advance(true) }, "Skip to next mail"),
@@ -242,7 +281,7 @@ function drawRail(): void {
         stat("Runway", days >= 9999 ? longRunway : `${days} days`, undefined, days >= 9999 ? 1 : days / 180, days < 30 ? "bad" : ""),
         stat("Monthly revenue", money(sel.mrr(G)), pilots > 0 ? `${money(pilots)} of it from pilots` : `${sel.payingCustomers(G)} paying restaurants`),
         stat("Monthly burn", money(sel.burn(G)), team.length ? `You + ${team.join(", ")}` : "Just you, rent and servers"),
-        stat("Product", `${Math.round(G.productQ * 100)} / 100`, sel.hasRole(G, "engineer") ? "Improving fast with an engineer" : "Improving slowly without an engineer", G.productQ),
+        stat("Product", `${Math.round(G.productQ * 100)} / 100`, `Building: ${buildingLabel()}`, G.productQ),
         stat("Round", "", roundSummary()),
       ),
       h("div", { class: "journal" },
@@ -255,7 +294,7 @@ function drawRail(): void {
           h("input", { type: "checkbox", checked: ui.coach, onchange: (e: Event) => { ui.coach = (e.target as HTMLInputElement).checked; save(); drawThread(); } }),
           h("span", null, "Coach notes under my emails")),
         h("button", { class: "link", type: "button", onclick: () => { ui.help = ui.help === 2 ? 0 : 2; ui.view = "thread"; ui.company = false; save(); drawAll(); $("msgs").scrollTop = 0; } }, ui.help === 2 ? "Hide how to play" : "How to play"),
-        h("button", { class: "link", type: "button", onclick: () => { ui.setup = !ui.setup; drawRail(); } }, "New run"),
+        h("button", { class: "link", type: "button", onclick: () => { ui.setup = !ui.setup; ui.setupArmed = false; drawRail(); } }, "Runs: new, or bring one back"),
       ),
       ui.setup && setupForm(),
     ),
@@ -266,23 +305,31 @@ function setupForm(): HTMLElement {
   const founder = h("input", { type: "text", value: G.founder, maxlength: 40, "aria-label": "Your name" });
   const company = h("input", { type: "text", value: G.company, maxlength: 30, "aria-label": "Company name" });
   const seed = h("input", { type: "text", inputmode: "numeric", value: String(Math.floor(Math.random() * 90000) + 10000), "aria-label": "Seed" });
-  return h("form", {
-    class: "setup",
-    onsubmit: (e: Event) => {
-      e.preventDefault();
-      startRun(parseInt(seed.value.replace(/\D/g, ""), 10) || 1, founder.value, company.value);
-    },
-  },
-    h("label", null, h("span", null, "Your name"), founder),
-    h("label", null, h("span", null, "Company"), company),
-    h("label", null, h("span", null, "Seed"), seed),
-    h("p", { class: "fine" }, "Same seed, same hidden numbers. This replaces the current run."),
-    h("button", { class: "btn primary", type: "submit" }, "Start new run"),
+  const go = () => startRun(parseInt(seed.value.replace(/\D/g, ""), 10) || 1, founder.value, company.value);
+  const hasProgress = G.stats.sent > 0 || G.day > 1;
+  const earlier = earlierRuns();
+  return h("div", { class: "setup" },
+    h("form", { onsubmit: (e: Event) => { e.preventDefault(); if (hasProgress && !ui.setupArmed) { ui.setupArmed = true; drawRail(); } else go(); } },
+      h("label", null, h("span", null, "Your name"), founder),
+      h("label", null, h("span", null, "Company"), company),
+      h("label", null, h("span", null, "Seed"), seed),
+      ui.setupArmed
+        ? h("p", { class: "fine warn" }, `This puts your current run (day ${G.day}, ${G.stats.sent} emails) aside and starts over. You can bring it back from the list below.`)
+        : h("p", { class: "fine" }, "Same seed, same starting world. Your current run is set aside, not deleted."),
+      h("button", { class: "btn primary", type: "submit" }, ui.setupArmed ? "Yes, start a new run" : "Start a new run"),
+    ),
+    earlier.length > 0 && h("div", { class: "earlier" },
+      h("div", { class: "stat-l" }, "Earlier runs"),
+      ...earlier.map((e, i) => h("div", { class: "earlier-row" },
+        h("span", null, `${e.G.company}, day ${e.G.day}, ${e.G.stats.sent} emails${e.G.status !== "playing" ? ` (${e.G.status})` : ""}`),
+        h("button", { class: "link", type: "button", onclick: () => restoreRun(i) }, "Bring back"),
+      )),
+    ),
   );
 }
 
 // ---------------------------------------------------------------------------
-// contact list
+// middle column: inbox, people, product
 
 function waitingOnYou(id: string): boolean {
   const t = G.threads[id]!;
@@ -294,39 +341,185 @@ function waitingOnYou(id: string): boolean {
   return live && (c.pending !== null || (c.type === "customer" && c.issueOpen) || Object.values(G.cards).some((k) => k.from === id && k.status === "open"));
 }
 
+function personRow(id: string, inboxStyle: boolean): HTMLElement {
+  const p = PROFILE_BY_ID[id]!;
+  const c = G.chars[id]!;
+  const t = G.threads[id]!;
+  const last = [...t].reverse().find((m) => m.from !== "system") ?? t[t.length - 1];
+  const unread = unreadCount(G, id);
+  const st = stageLabel(c);
+  const conn = connection(id);
+  const snippet = inboxStyle && last ? `${last.from === "player" ? "You: " : ""}${last.body.replace(/\s+/g, " ").slice(0, 70)}` : p.tags.join(" · ");
+  return h("button", {
+    class: `row ${ui.sel === id ? "sel" : ""} ${unread ? "unread" : ""}`, type: "button", "aria-current": ui.sel === id ? "true" : undefined,
+    onclick: () => select(id),
+  },
+    h("span", { class: "row-top" },
+      h("span", { class: "row-name" }, p.name),
+      unread > 0 ? h("span", { class: "badge", "aria-label": `${unread} unread` }, unread) : ui.fresh.includes(id) && h("span", { class: "pill live" }, "New"),
+    ),
+    h("span", { class: "row-org" }, `${p.role}, ${p.org}`),
+    h("span", { class: "row-snip" }, snippet),
+    h("span", { class: "row-foot" },
+      inboxStyle && h("span", { class: "pill" }, TYPE_LABEL[p.type]),
+      h("span", { class: `pill ${st.tone}` }, st.text),
+      waitingOnYou(id) && h("span", { class: "pill you" }, "Your move"),
+      !inboxStyle && c.stage === "cold" && !c.warm && conn.via.length > 0 && h("span", { class: "pill path" }, `Via ${PROFILE_BY_ID[conn.via[0]!]!.first}`),
+    ),
+  );
+}
+
+function inboxIds(): string[] {
+  const lastDay = (id: string) => { const t = G.threads[id]!; return t.length ? t[t.length - 1]!.day : 0; };
+  return ORDER.filter((id) => G.threads[id]!.length > 0)
+    .sort((a, b) => (unreadCount(G, b) ? 1 : 0) - (unreadCount(G, a) ? 1 : 0) || lastDay(b) - lastDay(a));
+}
+
+function peopleIds(): string[] {
+  const q = ui.query.trim().toLowerCase();
+  const terms = q ? q.split(/\s+/) : [];
+  const score = (id: string) => {
+    const c = G.chars[id]!;
+    return (ui.fresh.includes(id) ? 8 : 0) + (c.warm && c.stage === "cold" ? 4 : 0) + (c.stage === "cold" && pathsTo(G, id).length ? 2 : 0) + PROFILE_BY_ID[id]!.fitHint * 0;
+  };
+  return PROFILES.filter((p) => ui.ptype === "all" || p.type === ui.ptype)
+    .filter((p) => {
+      if (!terms.length) return true;
+      const hay = `${p.name} ${p.role} ${p.org} ${p.city} ${p.tags.join(" ")} ${p.about}`.toLowerCase();
+      return terms.every((w) => hay.includes(w));
+    })
+    .map((p) => p.id)
+    .sort((a, b) => score(b) - score(a));
+}
+
+const SUBS: Record<CharType, [string, string][]> = {
+  customer: [["", "Any restaurant business"], ["independent", "Independent restaurants"], ["group", "Restaurant groups"], ["chain", "Chains and franchises"]],
+  investor: [["", "Any investor"], ["angel", "Angels"], ["seed", "Seed funds"]],
+  candidate: [["", "Anyone to hire"], ["engineer", "Engineers"], ["sales", "Salespeople"], ["designer", "Designers"]],
+};
+
+function finder(): HTMLElement {
+  const over = G.status !== "playing";
+  const typeSel = h("select", { "aria-label": "Kind of person", onchange: (e: Event) => { ui.find.type = (e.target as HTMLSelectElement).value as CharType; ui.find.sub = ""; drawList(); } },
+    ...(["customer", "investor", "candidate"] as CharType[]).map((t) => h("option", { value: t, selected: ui.find.type === t }, `${TYPE_LABEL[t]}s`)));
+  const subSel = h("select", { "aria-label": "Which kind", onchange: (e: Event) => { ui.find.sub = (e.target as HTMLSelectElement).value; } },
+    ...SUBS[ui.find.type].map(([v, label]) => h("option", { value: v, selected: ui.find.sub === v }, label)));
+  const city = h("input", { type: "text", value: ui.find.city, maxlength: 28, placeholder: "Any city, anywhere", "aria-label": "City", oninput: (e: Event) => { ui.find.city = (e.target as HTMLInputElement).value; } });
+  return h("form", {
+    class: "finder",
+    onsubmit: (e: Event) => {
+      e.preventDefault();
+      const r = prospect(G, ui.find.type, ui.find.sub, ui.find.city);
+      if (!r.ok) return flash(r.error);
+      ui.fresh = r.ids ?? [];
+      ui.ptype = ui.find.type;
+      ui.query = "";
+      ui.status = `You spent a block looking and found ${ui.fresh.length} new people. They do not know you.`;
+      save();
+      drawAll();
+      $("list").scrollTop = 0;
+    },
+  },
+    h("div", { class: "stat-l" }, "Look for people you have not found yet"),
+    h("div", { class: "finder-row" }, typeSel, subSel),
+    h("div", { class: "finder-row" }, city, h("button", { class: "btn", type: "submit", disabled: over || G.focus <= 0 }, "Look (1 block)")),
+    h("p", { class: "fine" }, `You know of ${PROFILES.length} people so far. The world does not run out: each search turns up ${SEARCH_SIZE} more, wherever you look.`),
+  );
+}
+
+function productPane(): HTMLElement {
+  const over = G.status !== "playing";
+  const asking: Record<string, string[]> = {};
+  for (const c of sel.customers(G)) {
+    if (!c.contacted && !c.warm) continue;
+    if (!["cold", "interested", "pilot"].includes(c.stage)) continue;
+    for (const f of c.needs) if (!G.features[f].shipped) (asking[f] ??= []).push(PROFILE_BY_ID[c.id]!.first);
+  }
+  const card = (id: FeatureId | "polish") => {
+    const on = G.building === id;
+    if (id === "polish") {
+      return h("div", { class: `feat ${on ? "on" : ""}` },
+        h("div", { class: "feat-n" }, "Polish"),
+        h("p", { class: "fine" }, "Fewer mistakes, fewer rough edges. Raises product quality, which decides whether pilots convert."),
+        h("div", { class: "feat-foot" }, h("span", { class: "fine" }, `Quality ${Math.round(G.productQ * 100)} / 100`),
+          on ? h("span", { class: "pill you" }, "Building now") : h("button", { class: "btn small", type: "button", disabled: over, onclick: () => { setBuilding(G, "polish"); save(); drawAll(); } }, "Build this")),
+      );
+    }
+    const f = FEATURES[id];
+    const st = G.features[id];
+    return h("div", { class: `feat ${on ? "on" : ""} ${st.shipped ? "done" : ""}` },
+      h("div", { class: "feat-n" }, f.name),
+      h("p", { class: "fine" }, f.blurb),
+      !st.shipped && h("div", { class: "meter", "aria-hidden": "true" }, h("i", { style: `width:${Math.round((st.done / f.cost) * 100)}%` })),
+      asking[id]?.length ? h("p", { class: "fine ask" }, `Wanted by ${[...new Set(asking[id])].slice(0, 5).join(", ")}${asking[id]!.length > 5 ? " and others" : ""}.`) : null,
+      h("div", { class: "feat-foot" },
+        h("span", { class: "fine" }, st.shipped ? "Shipped" : `${st.done} of ${f.cost} build points`),
+        st.shipped ? h("span", { class: "pill good" }, "Live") : on ? h("span", { class: "pill you" }, "Building now")
+          : h("button", { class: "btn small", type: "button", disabled: over, onclick: () => { setBuilding(G, id); save(); drawAll(); } }, "Build this")),
+    );
+  };
+  const role = (r: CandidateRole, what: string) => {
+    const filled = sel.hasRole(G, r);
+    const open = G.openRoles.includes(r);
+    return h("div", { class: "role" },
+      h("div", null, h("b", null, ROLE_LABEL[r].charAt(0).toUpperCase() + ROLE_LABEL[r].slice(1)), h("span", { class: "fine" }, ` ${what}`)),
+      filled ? h("span", { class: "pill good" }, "Hired") : open ? h("span", { class: "pill live" }, "Posted")
+        : h("button", { class: "btn small", type: "button", disabled: over || G.focus <= 0, onclick: () => { const res = openRole(G, r); if (!res.ok) return flash(res.error); ui.status = "Role posted. Applicants write in over the next week."; save(); drawAll(); } }, "Post (1 block)"),
+    );
+  };
+  const pts = buildPoints(G);
+  return h("div", { class: "product" },
+    h("p", { class: "fine lead" }, `Build time today: ${pts} ${pts === 1 ? "point" : "points"} if you end the day now. Your unspent blocks count, and so does your team. Customers only get what has shipped; telling one the product does something it does not gets found out in their pilot.`),
+    card("polish"), ...FEATURE_IDS.map((id) => card(id)),
+    h("h2", { class: "group" }, "Hiring"),
+    h("p", { class: "fine lead" }, "Posting a role brings applicants. You can also look for people yourself under People."),
+    role("engineer", "adds build points every day"),
+    role("sales", "brings leads to you and gives you a fifth block"),
+    role("designer", "raises quality and helps cafés sign up alone"),
+  );
+}
+
 function drawList(): void {
   const list = $("list");
-  const groups: [string, CharacterProfile["type"]][] = [["Investors", "investor"], ["Customers", "customer"], ["Candidates", "candidate"]];
-  const kids: Node[] = [];
-  for (const [title, type] of groups) {
-    kids.push(h("h2", { class: "group" }, title));
-    for (const id of ORDER) {
-      const p = PROFILE_BY_ID[id]!;
-      if (p.type !== type) continue;
-      const c = G.chars[id]!;
-      const t = G.threads[id]!;
-      const last = [...t].reverse().find((m) => m.from !== "system");
-      const unread = unreadCount(G, id);
-      const st = stageLabel(c);
-      const snippet = last ? `${last.from === "player" ? "You: " : ""}${last.body.replace(/\s+/g, " ").slice(0, 70)}` : p.about.slice(0, 70) + "…";
-      kids.push(h("button", {
-        class: `row ${ui.sel === id ? "sel" : ""} ${unread ? "unread" : ""}`, type: "button", "aria-current": ui.sel === id ? "true" : undefined,
-        onclick: () => select(id),
-      },
-        h("span", { class: "row-top" },
-          h("span", { class: "row-name" }, p.name),
-          unread > 0 && h("span", { class: "badge", "aria-label": `${unread} unread` }, unread),
-        ),
-        h("span", { class: "row-org" }, `${p.role}, ${p.org}`),
-        h("span", { class: "row-snip" }, snippet),
-        h("span", { class: "row-foot" },
-          h("span", { class: `pill ${st.tone}` }, st.text),
-          waitingOnYou(id) && h("span", { class: "pill you" }, "Your move"),
-        ),
-      ));
-    }
+  const unreadTotal = ORDER.reduce((a, id) => a + (unreadCount(G, id) ? 1 : 0), 0);
+  const tab = (id: Ui["tab"], label: string) => h("button", {
+    class: `tab ${ui.tab === id ? "on" : ""}`, type: "button", role: "tab", "aria-selected": ui.tab === id,
+    onclick: () => { ui.tab = id; save(); drawList(); list.scrollTop = 0; },
+  }, label);
+  const kids: Node[] = [h("div", { class: "tabs", role: "tablist" },
+    tab("inbox", unreadTotal ? `Inbox (${unreadTotal})` : "Inbox"), tab("people", "People"), tab("product", "Product"))];
+  if (ui.tab === "inbox") {
+    const ids = inboxIds();
+    for (const id of ids) kids.push(personRow(id, true));
+    kids.push(h("p", { class: "fine listnote" }, `${ids.length} of ${PROFILES.length} people have heard from you or written to you. Everyone else is under People.`));
+  } else if (ui.tab === "people") {
+    const chip = (v: Ui["ptype"], label: string) => h("button", { class: `chipbtn ${ui.ptype === v ? "on" : ""}`, type: "button", "aria-pressed": ui.ptype === v, onclick: () => { ui.ptype = v; drawList(); } }, label);
+    kids.push(h("div", { class: "search" },
+      h("input", {
+        type: "search", id: "q", value: ui.query, placeholder: "Search names, places, businesses, interests", "aria-label": "Search people",
+        oninput: (e: Event) => { ui.query = (e.target as HTMLInputElement).value; drawPeopleRows(); },
+      }),
+      h("div", { class: "chips" }, chip("all", "All"), chip("customer", "Customers"), chip("investor", "Investors"), chip("candidate", "Candidates")),
+    ));
+    kids.push(finder());
+    kids.push(h("div", { id: "people-rows" }));
+  } else {
+    kids.push(productPane());
   }
   list.replaceChildren(...kids);
+  if (ui.tab === "people") drawPeopleRows();
+}
+
+function drawPeopleRows(): void {
+  const box = document.getElementById("people-rows");
+  if (!box) return;
+  const ids = peopleIds();
+  const shown = ids.slice(0, 40);
+  box.replaceChildren(
+    ...shown.map((id) => personRow(id, false)),
+    ids.length > shown.length ? h("p", { class: "fine listnote" }, `${ids.length - shown.length} more. Narrow the search to see them.`)
+      : ids.length === 0 ? h("p", { class: "fine listnote" }, "Nobody you have found matches. Look for more below.") : null as unknown as Node,
+  );
 }
 
 function select(id: string): void {
@@ -344,6 +537,7 @@ function select(id: string): void {
 // thread
 
 function attachmentChip(a: Attachment): HTMLElement {
+  if (a.kind === "intro") return h("div", { class: "chip" }, h("b", null, "Asked for an introduction "), `to ${PROFILE_BY_ID[a.targetId]?.name ?? "someone"}`);
   if (a.kind === "quote") return h("div", { class: "chip" }, h("b", null, "Quote "), `${money(a.monthly)} a month`);
   if (a.kind === "offer") return h("div", { class: "chip" }, h("b", null, "Job offer "), `${money(a.salary)} a year and ${a.equityPct}% equity`);
   return h("div", { class: "chip" },
@@ -445,7 +639,7 @@ function messageView(m: Message, p: CharacterProfile): HTMLElement {
 function helpCard(): HTMLElement {
   if (ui.help === 1) {
     return h("section", { class: "help brief" },
-      h("p", null, h("b", null, "Your goal: "), `sign a term sheet from a lead investor before day ${HORIZON}, and before the cash runs out. Three people have already written to you. Read who they are, answer them in your own words, then end the day to see what comes back. `,
+      h("p", null, h("b", null, "Your goal: "), `sign a term sheet from a lead investor before day ${HORIZON}, and before the cash runs out. Three people have written to you; ${PROFILES.length - 3} others have never heard of you, and you can always find more. Your day has four blocks to split between writing to people and building the product. `,
         h("button", { class: "link", type: "button", onclick: () => { ui.help = 2; save(); drawThread(); $("msgs").scrollTop = 0; } }, "How to play"),
         " ",
         h("button", { class: "link", type: "button", onclick: () => { ui.help = 0; save(); drawThread(); } }, "Hide")),
@@ -456,11 +650,11 @@ function helpCard(): HTMLElement {
     h("ul", null,
       h("li", null, `You are ${G.founder}, founder of ${G.company}. It turns a photo of an invoice into finished books for independent restaurants. A dozen small cafés already pay for it.`),
       h("li", null, `The goal: sign a term sheet from a lead investor before day ${HORIZON}, and before the cash runs out.`),
-      h("li", null, "You write real emails. Read each person's profile first; a note written for them lands better than one written for anyone."),
-      h("li", null, "You can write three emails a day. Replies arrive on later days, so end the day when you are done."),
-      h("li", null, "Prices, job offers and your numbers only count as attachments. Words alone never move money."),
-      h("li", null, "Your numbers get checked. Investors compare what you say with a verified snapshot."),
-      h("li", null, "Order matters: customers give you revenue, revenue gets investors, funding makes hires possible."),
+      h("li", null, "Your day has four blocks. An email, a meeting or a search for new people takes one. Whatever you leave unspent goes into building the product. End the day when you are done; replies come on later days."),
+      h("li", null, "People: the Inbox holds the people you are talking to. Everyone else is under People, where you can search, read profiles to judge who is worth your time, and look for people nobody has shown you yet, in any city."),
+      h("li", null, "Strangers skip about half of the email they get. Someone who trusts you can introduce you, and then the other person writes to you first. Ask from the compose box of the person you know."),
+      h("li", null, "Product: customers want specific things. Choose what to build under Product. If you tell a customer the product does something it does not, their pilot will show it."),
+      h("li", null, "Prices, job offers and your numbers only count as attachments. An attachment can go out without a note. Words alone never move money, and investors check your numbers."),
     ),
     h("button", { class: "link", type: "button", onclick: () => { ui.help = 0; save(); drawThread(); } }, "Got it, hide this"),
   );
@@ -472,9 +666,9 @@ function drawThread(): void {
   const c = G.chars[id]!;
   const st = stageLabel(c);
   const t = G.threads[id]!;
-  const head = $("head");
-  head.replaceChildren(
-    h("button", { class: "btn back", type: "button", onclick: () => { ui.view = "list"; drawAll(); } }, "Inbox"),
+  const conn = connection(id);
+  $("head").replaceChildren(
+    h("button", { class: "btn back", type: "button", onclick: () => { ui.view = "list"; drawAll(); } }, "Back"),
     h("div", { class: "head-main" },
       h("h1", null, p.name),
       h("div", { class: "head-sub" }, `${p.role}, ${p.org}`),
@@ -488,7 +682,13 @@ function drawThread(): void {
   const stick = msgs.childElementCount > 0 && msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
   const kids: Node[] = [];
   if (ui.help) kids.push(helpCard());
-  kids.push(h("section", { class: "about" }, h("div", { class: "stat-l" }, "Public profile"), h("p", null, p.about)));
+  const via = conn.via.slice(0, 3).map((v, i) => [i ? ", " : "", h("button", { class: "link", type: "button", onclick: () => { ui.intro[v] = id; composeFor = ""; select(v); } }, PROFILE_BY_ID[v]!.name)]).flat();
+  kids.push(h("section", { class: "about" },
+    h("div", { class: "stat-l" }, `Public profile · ${TYPE_LABEL[p.type]} · ${p.city}`),
+    h("p", null, p.about),
+    h("p", { class: "tags" }, ...p.tags.map((tag) => h("span", { class: "tag" }, tag))),
+    h("p", { class: "fine conn" }, conn.text, conn.via.length ? " Ask for an introduction from " : "", ...via, conn.via.length ? "." : ""),
+  ));
   if (!t.length) kids.push(h("p", { class: "empty" }, `You have not written to ${p.first} yet.`));
   for (const m of t) kids.push(messageView(m, p));
   if (ui.coach && c.pending && waitingOnYou(id)) {
@@ -516,6 +716,7 @@ function grow(ta: HTMLTextAreaElement): void {
 
 function attachmentFor(id: string): { att?: Attachment; error?: string } {
   const c = G.chars[id]!;
+  if (ui.intro[id]) return { att: { kind: "intro", targetId: ui.intro[id]! } };
   if (c.type === "customer") {
     const raw = (ui.quote[id] ?? "").replace(/[^0-9.]/g, "");
     if (!raw) return {};
@@ -549,20 +750,28 @@ function drawCompose(): void {
   const attach = h("div", { class: "attach" });
   if (c.type === "customer") {
     attach.append(h("label", null, "Attach a quote: $",
-      h("input", { type: "text", inputmode: "numeric", class: "num", value: ui.quote[id] ?? "", "aria-label": "Monthly price in dollars", oninput: (e: Event) => { ui.quote[id] = (e.target as HTMLInputElement).value; } }),
+      h("input", { type: "text", inputmode: "numeric", class: "num", value: ui.quote[id] ?? "", "aria-label": "Monthly price in dollars", oninput: (e: Event) => { ui.quote[id] = (e.target as HTMLInputElement).value; drawComposeState(); } }),
       " a month"));
   } else if (c.type === "candidate") {
     attach.append(h("label", null, "Attach an offer: $",
       h("input", { type: "text", inputmode: "numeric", class: "num wide", value: ui.salary[id] ?? "", "aria-label": "Yearly salary in dollars", oninput: (e: Event) => { ui.salary[id] = (e.target as HTMLInputElement).value; drawComposeState(); } }),
       " a year and ",
-      h("input", { type: "text", inputmode: "decimal", class: "num", value: ui.equity[id] ?? "", "aria-label": "Equity percent", oninput: (e: Event) => { ui.equity[id] = (e.target as HTMLInputElement).value; } }),
+      h("input", { type: "text", inputmode: "decimal", class: "num", value: ui.equity[id] ?? "", "aria-label": "Equity percent", oninput: (e: Event) => { ui.equity[id] = (e.target as HTMLInputElement).value; drawComposeState(); } }),
       "% equity"),
       h("span", { class: "fine", id: "offerhint" }));
   } else {
     const m = metricsSnapshot(G) as Extract<Attachment, { kind: "metrics" }>;
     attach.append(h("label", { class: "check" },
-      h("input", { type: "checkbox", checked: ui.metrics[id] ?? false, onchange: (e: Event) => { ui.metrics[id] = (e.target as HTMLInputElement).checked; } }),
+      h("input", { type: "checkbox", checked: ui.metrics[id] ?? false, onchange: (e: Event) => { ui.metrics[id] = (e.target as HTMLInputElement).checked; drawComposeState(); } }),
       h("span", null, `Attach verified metrics (${money(m.mrr)} monthly revenue, ${m.customers} paying, team of ${m.team})`)));
+  }
+  const targets = canAskIntro(c) ? introTargets(G, id) : [];
+  if (targets.length) {
+    if (ui.intro[id] && !targets.includes(ui.intro[id]!)) ui.intro[id] = "";
+    attach.append(h("label", { class: "introsel" }, "Or ask for an introduction to ",
+      h("select", { "aria-label": `People ${p.first} knows`, onchange: (e: Event) => { ui.intro[id] = (e.target as HTMLSelectElement).value; drawComposeState(); } },
+        h("option", { value: "" }, "nobody"),
+        ...targets.map((tid) => h("option", { value: tid, selected: ui.intro[id] === tid }, `${PROFILE_BY_ID[tid]!.name}, ${PROFILE_BY_ID[tid]!.org}`)))));
   }
 
   box.replaceChildren(
@@ -589,14 +798,18 @@ function drawComposeState(): void {
   const btn = document.getElementById("sendbtn") as HTMLButtonElement | null;
   if (!hint || !btn) return;
   const over = G.status !== "playing";
-  const hired = c.type === "candidate" && c.stage === "hired";
+  const hired = c.type === "candidate" && c.stage === "hired" && introTargets(G, id).length === 0;
   box.classList.toggle("off", over || hired);
-  let msg = G.focus === 1 ? "1 email left today" : `${G.focus} emails left today`;
+  const hasText = !!(ui.drafts[id] ?? "").trim();
+  const { att } = attachmentFor(id);
+  let msg = G.focus === 1 ? "1 block left today" : `${G.focus} blocks left today`;
+  if (!hasText && att) msg += ". It will go out with a one-line note.";
   if (hired) msg = `${p.first} works with you now.`;
   else if (over) msg = "This run is over.";
-  else if (G.focus <= 0) msg = "No emails left today. End the day to get more.";
+  else if (G.focus <= 0) msg = "No time left today. End the day to get more.";
   hint.textContent = msg;
-  btn.disabled = over || hired || G.focus <= 0 || !(ui.drafts[id] ?? "").trim();
+  btn.disabled = over || hired || G.focus <= 0 || (!hasText && !att);
+  btn.textContent = att?.kind === "intro" ? "Ask" : "Send";
   const oh = document.getElementById("offerhint");
   if (oh && c.type === "candidate") {
     let salary = parseFloat((ui.salary[id] ?? "").replace(/[^0-9.]/g, ""));
@@ -607,19 +820,24 @@ function drawComposeState(): void {
 
 async function send(): Promise<void> {
   const id = ui.sel;
-  const body = (ui.drafts[id] ?? "").trim();
-  if (!body || G.status !== "playing") return;
+  const typed = (ui.drafts[id] ?? "").trim();
+  if (G.status !== "playing") return;
   const { att, error } = attachmentFor(id);
   if (error) return flash(error);
+  if (!typed && !att) return;
   const ctx = readContext(G, id);
-  const res = sendEmail(G, id, body, att);
+  const res = sendEmail(G, id, typed, att);
   if (!res.ok) return flash(res.error);
+  const sent = G.threads[id]!.find((m) => m.id === res.messageId)!;
+  const body = sent.body;
   ui.drafts[id] = "";
   ui.quote[id] = "";
   ui.salary[id] = "";
   ui.equity[id] = "";
   ui.metrics[id] = false;
+  ui.intro[id] = "";
   ui.status = "";
+  ui.fresh = ui.fresh.filter((x) => x !== id);
   composeFor = "";
   const gen = runGen;
   const messageId = res.messageId;
@@ -724,7 +942,8 @@ async function advance(skip: boolean): Promise<void> {
   const lead = n > 1 ? `${n} days pass. ` : "";
   ui.status = G.status !== "playing" ? "" : got.length ? `${lead}Day ${G.day}: new mail from ${listNames(got)}.` : `${lead}Day ${G.day}: nothing in the inbox.`;
   if (extra.length) ui.status += " " + extra.join(" ");
-  if (got.length && !got.includes(ui.sel) && window.matchMedia("(min-width: 900px)").matches && !(ui.drafts[ui.sel] ?? "").trim()) ui.sel = got[0]!;
+  if (got.length) ui.tab = "inbox";
+  if (got.length && !got.includes(ui.sel) && wide() && !(ui.drafts[ui.sel] ?? "").trim()) ui.sel = got[0]!;
   composeFor = "";
   ui.confirm = null;
   busy = false;
@@ -734,10 +953,10 @@ async function advance(skip: boolean): Promise<void> {
   // Replies the rules have already scheduled by themselves (a decision after a meeting, a partner vote)
   // can be worded by Claude while the days pass. Only a few at a time, and only after the player acted.
   if (usingClaude()) {
-    let n = 0;
+    let k = 0;
     for (const ev of G.events) {
-      if (ev.type !== "reply" || ev.text || rewriteTried.has(ev.id) || n >= 3) continue;
-      n++;
+      if (ev.type !== "reply" || ev.text || rewriteTried.has(ev.id) || k >= 3) continue;
+      k++;
       const lastMine = [...G.threads[ev.charId]!].reverse().find((m) => m.from === "player");
       void track(reword(ev.id, ev.charId, lastMine?.body ?? "", gen));
     }
@@ -753,7 +972,7 @@ function drawEnd(): void {
   if (!e) { end.hidden = true; end.replaceChildren(); return; }
   end.hidden = false;
   const facts = h("dl", { class: "facts" });
-  const row = (k: string, v: string, wide = false) => facts.append(h("div", { class: wide ? "wide" : "" }, h("dt", null, k), h("dd", null, v)));
+  const row = (k: string, v: string, wideRow = false) => facts.append(h("div", { class: wideRow ? "wide" : "" }, h("dt", null, k), h("dd", null, v)));
   row("Day", String(Math.min(e.day, HORIZON)));
   row("Emails sent", String(G.stats.sent));
   row("Monthly revenue", money(e.mrr));
@@ -768,15 +987,15 @@ function drawEnd(): void {
       h("div", { class: "end-k" }, `Day ${e.day} · seed round closed`),
       h("h2", { id: "endtitle" }, `${lead.org} leads. ${moneyShort(e.amount!)} at ${moneyShort(e.postMoney!)} post-money.`),
       h("p", { class: "end-big" }, "Your stake is worth ", h("b", null, moneyShort(e.stakeValue!)), " on paper."),
-      h("div", { class: "cap", role: "img", "aria-label": "Ownership after the round" }, seg("f", ct.founder, "You"), seg("t", ct.team, "Team"), seg("a", ct.angel, "Angel"), seg("l", ct.lead, lead.first)),
+      h("div", { class: "cap", role: "img", "aria-label": "Ownership after the round" }, seg("f", ct.founder, "You"), seg("t", ct.team, "Team"), seg("a", ct.angel, "Angels"), seg("l", ct.lead, lead.first)),
       h("ul", { class: "cap-key" },
         h("li", null, h("i", { class: "f" }), `You ${(ct.founder * 100).toFixed(1)}%`),
         ct.team > 0.0005 && h("li", null, h("i", { class: "t" }), `Team ${(ct.team * 100).toFixed(1)}%`),
-        ct.angel > 0.0005 && h("li", null, h("i", { class: "a" }), `Angel ${(ct.angel * 100).toFixed(2)}%`),
+        ct.angel > 0.0005 && h("li", null, h("i", { class: "a" }), `Angels ${(ct.angel * 100).toFixed(2)}%`),
         h("li", null, h("i", { class: "l" }), `${lead.first} ${(ct.lead * 100).toFixed(1)}%`),
       ),
       facts,
-      h("p", { class: "fine" }, "A faster close, a higher valuation and less equity given away all raise the number. Another seed has different people behind the same names."),
+      h("p", { class: "fine" }, "A faster close, a higher valuation and less equity given away all raise the number."),
     );
   } else {
     const why: Record<string, [string, string]> = {
@@ -806,28 +1025,55 @@ function drawEnd(): void {
 
 function drawSoft(): void {
   drawRail();
-  drawList();
+  if (ui.tab !== "people" || document.activeElement?.id !== "q") drawList();
   drawThread();
 }
 
 function drawAll(): void {
   $("app").dataset.view = ui.view;
-  if (ui.view === "thread" || window.matchMedia("(min-width: 900px)").matches) markRead(G, ui.sel);
+  if (!PROFILE_BY_ID[ui.sel]) ui.sel = "rosa";
+  if (ui.view === "thread" || wide()) markRead(G, ui.sel);
   drawRail();
   drawList();
   drawThread();
   drawEnd();
 }
 
+function freshUi(): Partial<Ui> {
+  return {
+    sel: "rosa", tab: "inbox", view: "list", drafts: {}, quote: {}, salary: {}, equity: {}, metrics: {}, intro: {}, query: "", ptype: "all",
+    find: { type: "customer", sub: "", city: "" }, fresh: [], confirm: null, counter: null, setup: false, setupArmed: false, company: false,
+  };
+}
+
 function startRun(seed: number, founder?: string, company?: string): void {
+  setAside(G);
   runGen++;
   rewriteTried.clear();
   G = newGame(seed, founder, company);
-  ui = { ...ui, sel: "rosa", view: "list", drafts: {}, quote: {}, salary: {}, equity: {}, metrics: {}, confirm: null, counter: null, status: "Day 1: three emails are waiting.", setup: false, company: false };
+  Object.assign(ui, freshUi(), { status: "Day 1: three emails are waiting." });
   composeFor = "";
   save();
   drawAll();
   $("msgs").scrollTop = 0;
+}
+
+function restoreRun(index: number): void {
+  const list = earlierRuns();
+  const pick = list[index];
+  if (!pick) return;
+  list.splice(index, 1);
+  store(ARCHIVE_KEY, list);
+  setAside(G);
+  runGen++;
+  rewriteTried.clear();
+  G = pick.G;
+  restoreWorld(G);
+  Object.assign(ui, freshUi(), { status: `Day ${G.day}. This run is back.` });
+  composeFor = "";
+  save();
+  drawAll();
+  toLatest();
 }
 
 async function connect(): Promise<void> {
@@ -842,17 +1088,19 @@ async function connect(): Promise<void> {
 }
 
 export function start(data: { G?: GameState; ui?: Partial<Ui> }): void {
-  const saved = data && data.G ? { G: data.G, ui: data.ui ?? {} } : load();
+  const stored = fetchStored<{ G: GameState; ui: Partial<Ui> }>(SAVE_KEY);
+  const saved = data && validRun(data.G) ? { G: data.G, ui: data.ui ?? {} } : stored && validRun(stored.G) ? stored : null;
   ui = {
-    sel: "rosa", view: "list", coach: true, mode: "claude", drafts: {}, quote: {}, salary: {}, equity: {}, metrics: {},
-    confirm: null, counter: null, counterValue: "", status: "Day 1: three emails are waiting.", setup: false, help: 1, company: false,
+    ...(freshUi() as Ui), coach: true, mode: "claude", counterValue: "", status: "Day 1: three emails are waiting.", help: 1,
   };
   if (saved) {
     G = saved.G;
-    Object.assign(ui, saved.ui);
+    restoreWorld(G);
+    const keep = saved.ui as Partial<Ui>;
+    for (const k of ["sel", "tab", "coach", "mode", "help"] as const) if (keep[k] !== undefined) (ui as unknown as Record<string, unknown>)[k] = keep[k];
     if (![0, 1, 2].includes(ui.help as number)) ui.help = 0;
+    if (!["inbox", "people", "product"].includes(ui.tab)) ui.tab = "inbox";
     ui.status = G.status === "playing" ? `Day ${G.day}. Welcome back.` : "";
-    if (!PROFILE_BY_ID[ui.sel]) ui.sel = "rosa";
   } else {
     G = newGame(Math.floor(Math.random() * 90000) + 10000);
   }
@@ -860,7 +1108,6 @@ export function start(data: { G?: GameState; ui?: Partial<Ui> }): void {
   toLatest();
   void connect();
   const hot = (window as unknown as { claude?: { hot?: { snapshot?: (f: () => unknown) => void } } }).claude?.hot;
-  hot?.snapshot?.(() => ({ G, ui }));
-  // quitting is deliberately tucked away: it is in the debug hook, not on a button next to Send
+  hot?.snapshot?.(() => ({ G, ui: { sel: ui.sel, tab: ui.tab, coach: ui.coach, mode: ui.mode, help: ui.help } }));
   (window as unknown as Record<string, unknown>).__warmIntro = { state: () => G, quit: () => { quitRun(G); save(); drawAll(); } };
 }

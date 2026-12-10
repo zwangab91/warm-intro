@@ -114,9 +114,12 @@ export function extractClaims(body: string): Claim[] {
     let m: RegExpExecArray | null;
     while ((m = p.re.exec(body))) {
       if (m[0].length === 0) { p.re.lastIndex++; continue; }
-      // "your 9 restaurants" describes them, not us
-      const before = body.slice(Math.max(0, m.index - 14), m.index).toLowerCase();
-      if (p.metric === "customers" && /\b(your|their|her|his)\s+(\w+\s+)?$/.test(before)) continue;
+      // A claim is a statement about the sender's own company. "You built a service 9,000 restaurants
+      // run on" is about someone else, so a sentence that talks about "you" or "they" before the figure
+      // is left alone. Missing a claim costs nothing; inventing one would call an honest founder a liar.
+      const start = Math.max(body.lastIndexOf(".", m.index - 1), body.lastIndexOf("!", m.index - 1), body.lastIndexOf("?", m.index - 1), body.lastIndexOf("\n", m.index - 1)) + 1;
+      const lead = body.slice(start, m.index).toLowerCase();
+      if (/\b(you|your|yours|you're|you've|they|their|his|her|its)\b/.test(lead.replace(/[’]/g, "'"))) continue;
       const v = amount(m[p.num]!, p.sfx ? m[p.sfx] : undefined);
       if (!isFinite(v) || v < 0 || v > 1e10) continue;
       const prev = best.get(p.metric);

@@ -1,4 +1,4 @@
-// Shared types for Warm Intro (slice 1: inbox, ten characters, one seed round).
+// Shared types for Warm Intro: an open world of people, a product you build, and one seed round.
 // Everything in GameState is plain JSON so a run can be saved, resumed and replayed.
 
 export type CharType = "investor" | "candidate" | "customer";
@@ -40,7 +40,11 @@ export interface EmailReading {
   source: "claude" | "scripted";
 }
 
+export const FEATURE_IDS = ["setup", "review", "export", "multi", "security"] as const;
+export type FeatureId = (typeof FEATURE_IDS)[number];
+
 export type Attachment =
+  | { kind: "intro"; targetId: string } // "would you introduce me to ..."
   | { kind: "quote"; monthly: number }
   | { kind: "offer"; salary: number; equityPct: number }
   | { kind: "metrics"; day: number; mrr: number; pilotMrr: number; customers: number; growthPct: number; runwayMonths: number; team: number };
@@ -79,18 +83,20 @@ export type Intent =
   // customers
   | "cus_question" | "cus_not_fit" | "cus_not_now" | "cus_no_change" | "cus_price_counter" | "cus_price_too_high"
   | "cus_need_quote" | "cus_pilot_start" | "cus_pilot_issue" | "cus_issue_thanks" | "cus_signed"
-  | "cus_pilot_extend" | "cus_pilot_failed" | "cus_ack"
+  | "cus_pilot_extend" | "cus_pilot_failed" | "cus_ack" | "cus_inbound"
   // candidates
   | "can_question" | "can_ready" | "can_lukewarm" | "can_counter" | "can_accept" | "can_decline_low"
-  | "can_decline_runway" | "can_deadline_warning" | "can_gone" | "can_ack"
+  | "can_decline_runway" | "can_deadline_warning" | "can_gone" | "can_ack" | "can_apply"
   // anyone
-  | "any_annoyed" | "any_confused" | "any_offended";
+  | "inv_inbound"
+  | "any_annoyed" | "any_confused" | "any_offended" | "any_intro_yes" | "any_intro_no";
 
 export type Reason =
   | "thesis_mismatch" | "traction_low" | "team_thin" | "trust_low" | "poor_fit" | "product_immature"
   | "needs_references" | "price_high" | "salary_low" | "equity_low" | "runway_short" | "caught_lie"
   | "nagging" | "injection" | "hostile" | "no_change" | "concern_open" | "other_offer" | "competitive"
-  | "issue_unanswered" | "pilots_unproven";
+  | "issue_unanswered" | "pilots_unproven" | "missing_feature" | "broken_promise" | "no_rapport"
+  | "favors_spent" | "no_point";
 
 /** Numbers and short strings a reply is allowed to state. The writer may not state any other figure. */
 export type Facts = Record<string, number | string>;
@@ -106,7 +112,8 @@ export type Effect =
   | { t: "mute"; days: number }
   | { t: "softpass" }
   | { t: "updateCard"; cardId: string; postMoney: number }
-  | { t: "withdrawCard"; cardId: string };
+  | { t: "withdrawCard"; cardId: string }
+  | { t: "intro"; targetId: string };
 
 export interface ReplySpec {
   intent: Intent;
@@ -146,7 +153,8 @@ export type SimEvent =
   | { id: string; type: "pilot_issue"; day: number; charId: string }
   | { id: string; type: "deadline_warning"; day: number; charId: string }
   | { id: string; type: "deadline"; day: number; charId: string }
-  | { id: string; type: "card_expire"; day: number; cardId: string };
+  | { id: string; type: "card_expire"; day: number; cardId: string }
+  | { id: string; type: "apply"; day: number; charId: string };
 
 export interface SoftPass {
   day: number;
@@ -173,6 +181,8 @@ interface CharBase {
   speed: [number, number]; // reply delay range in days
   diligence: number; // 0..1, how likely they are to check a claim
   contacted: boolean;
+  warm: string | null; // who opened the door: an introducer's id, "inbound", or null for a cold contact
+  introsGiven: number; // introductions they have made for the player
 }
 
 export type InvestorStage = "cold" | "engaged" | "meeting_set" | "met" | "diligence" | "partner" | "termsheet" | "committed" | "passed";
@@ -204,6 +214,9 @@ export interface CustomerState extends CharBase {
   concernResolved: boolean;
   qualityBar: number;
   refsNeeded: number; // reference customers they want to see before trying it
+  segment: "independent" | "group" | "chain";
+  needs: FeatureId[]; // what the product must do for them before they will try it
+  promised: boolean; // the player said the product handles their concern before it did
   price: number; // agreed monthly price, 0 until a quote is accepted
   pilotDays: number;
   issueOpen: boolean;
@@ -229,6 +242,7 @@ export interface CandidateState extends CharBase {
   pitched: boolean;
   readySent: boolean;
   offersRejected: number; // offers they have turned down as too low
+  skill: number; // how much they get done, around 1
   salary: number; // agreed salary once hired
   equityPct: number;
   hiredDay: number;
@@ -258,7 +272,7 @@ export interface Ending {
 }
 
 export interface GameState {
-  v: 1;
+  v: 2;
   seed: number;
   rng: number;
   day: number;
@@ -271,9 +285,15 @@ export interface GameState {
   selfServeMrr: number;
   productQ: number; // 0..1
   mrrHistory: number[]; // MRR at the start of each day; index = day - 1
-  focus: number;
+  focus: number; // time blocks left today; an email or a meeting takes one, the rest builds the product
   focusMax: number;
   meetingToday: boolean;
+  features: Record<FeatureId, { done: number; shipped: boolean }>;
+  building: FeatureId | "polish"; // where build time goes
+  openRoles: CandidateRole[];
+  inbound: number; // leads that have written in by themselves
+  searches: number; // how many times the player has gone looking for new people
+  found: FoundPerson[]; // people who did not exist until the player looked for them
   chars: Record<string, CharState>;
   threads: Record<string, Message[]>;
   events: SimEvent[];
@@ -281,6 +301,12 @@ export interface GameState {
   nextId: number;
   journal: { day: number; text: string }[];
   stats: { sent: number; liesCaught: number; injections: number };
+}
+
+/** The public side of someone found by searching. Stored in the save so they stay who they are. */
+export interface FoundPerson {
+  id: string; type: CharType; name: string; first: string; role: string; org: string; about: string; hooks: string[];
+  voice: string; signoff: string; voiceId: string; tags: string[]; city: string; knows: string[]; fitHint: 0 | 1 | 2; personalLine: string;
 }
 
 export interface DayReport {

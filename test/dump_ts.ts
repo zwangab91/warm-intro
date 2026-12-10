@@ -14,5 +14,5 @@ while (s.status === "playing" && s.day < 90) {
   bot.day(s);
   endDay(s);
 }
-writeFileSync("/tmp/ts_state.json", JSON.stringify({ G: s, ui: { sel: found, coach: true, mode: "claude", help: false } }));
+writeFileSync("/tmp/ts_state.json", JSON.stringify({ G: s, ui: { sel: found, tab: "inbox", coach: true, mode: "claude", help: 0 } }));
 console.log("day", s.day, "term sheet from", found, "status", s.status);
