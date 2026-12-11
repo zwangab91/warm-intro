@@ -5,6 +5,9 @@ investors, customers and job candidates and try to close a seed round before day
 
 This is step 1.1 of the build plan: the inbox, ten characters, one goal.
 
+Starting a new run sets the current one aside instead of deleting it: up to three earlier runs are
+kept (the longest ones, when there are more) and can be brought back from the New run form.
+
 ## Run it
 
 ```

@@ -17,6 +17,7 @@ import type {
 import { money, moneyShort, scriptedReply } from "./writer.ts";
 
 const SAVE_KEY = "warm-intro.save.v3";
+const ARCHIVE_KEY = "warm-intro.save.v3.earlier"; // runs that a new run replaced; the last three are kept
 
 interface Ui {
   sel: string;
@@ -83,14 +84,46 @@ function save(): void {
   } catch { /* storage is a convenience here; the run continues without it */ }
 }
 
+const validRun = (g: unknown): g is GameState => {
+  const x = g as GameState;
+  return !!x && x.v === 1 && !!x.chars && !!x.threads && !!x.stats && ORDER.every((id) => x.chars[id] && Array.isArray(x.threads[id]));
+};
+
 function load(): { G: GameState; ui: Partial<Ui> } | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const d = JSON.parse(raw);
-    if (d && d.G && d.G.v === 1 && d.G.chars && d.G.threads && ORDER.every((id) => d.G.chars[id] && Array.isArray(d.G.threads[id]))) return d;
+    if (d && validRun(d.G)) return d;
   } catch { /* fall through to a new run */ }
   return null;
+}
+
+interface Earlier { when: string; G: GameState }
+
+function earlierRuns(): Earlier[] {
+  try {
+    const raw = localStorage.getItem(ARCHIVE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((e) => e && validRun(e.G)) : [];
+  } catch { return []; }
+}
+
+/** A run is never thrown away by starting another: it is set aside, and the last three can be brought back. */
+function setAside(g: GameState): void {
+  if (g.stats.sent === 0 && g.day <= 1) return; // nothing to lose, and it must not push a real run out of the list
+  const list = earlierRuns().filter((e) => !(e.G.seed === g.seed && e.G.day === g.day && e.G.stats.sent === g.stats.sent));
+  list.unshift({ when: new Date().toISOString(), G: g });
+  // over three, the run with the least played goes first, so a few throwaway starts cannot push out a long run
+  while (list.length > 3) {
+    let least = list.length - 1;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const a = list[i]!.G, b = list[least]!.G;
+      if (a.day < b.day || (a.day === b.day && a.stats.sent < b.stats.sent)) least = i;
+    }
+    list.splice(least, 1);
+  }
+  try { localStorage.setItem(ARCHIVE_KEY, JSON.stringify(list)); } catch { /* storage is a convenience */ }
 }
 
 const usingClaude = () => ui.mode === "claude" && llm === "ready" && sample !== null && Date.now() >= cooldownUntil;
@@ -266,6 +299,7 @@ function setupForm(): HTMLElement {
   const founder = h("input", { type: "text", value: G.founder, maxlength: 40, "aria-label": "Your name" });
   const company = h("input", { type: "text", value: G.company, maxlength: 30, "aria-label": "Company name" });
   const seed = h("input", { type: "text", inputmode: "numeric", value: String(Math.floor(Math.random() * 90000) + 10000), "aria-label": "Seed" });
+  const earlier = earlierRuns();
   return h("form", {
     class: "setup",
     onsubmit: (e: Event) => {
@@ -276,8 +310,15 @@ function setupForm(): HTMLElement {
     h("label", null, h("span", null, "Your name"), founder),
     h("label", null, h("span", null, "Company"), company),
     h("label", null, h("span", null, "Seed"), seed),
-    h("p", { class: "fine" }, "Same seed, same hidden numbers. This replaces the current run."),
+    h("p", { class: "fine" }, "Same seed, same hidden numbers. Your current run is set aside, not deleted."),
     h("button", { class: "btn primary", type: "submit" }, "Start new run"),
+    earlier.length > 0 && h("div", { class: "earlier" },
+      h("div", { class: "stat-l" }, "Earlier runs"),
+      ...earlier.map((e, i) => h("div", { class: "earlier-row" },
+        h("span", null, `${e.G.company}, day ${e.G.day}, ${e.G.stats.sent} ${e.G.stats.sent === 1 ? "email" : "emails"}${e.G.status !== "playing" ? ` (${e.G.status})` : ""}`),
+        h("button", { class: "link", type: "button", onclick: () => restoreRun(i) }, "Bring back"),
+      )),
+    ),
   );
 }
 
@@ -820,6 +861,7 @@ function drawAll(): void {
 }
 
 function startRun(seed: number, founder?: string, company?: string): void {
+  setAside(G);
   runGen++;
   rewriteTried.clear();
   G = newGame(seed, founder, company);
@@ -828,6 +870,23 @@ function startRun(seed: number, founder?: string, company?: string): void {
   save();
   drawAll();
   $("msgs").scrollTop = 0;
+}
+
+function restoreRun(index: number): void {
+  const list = earlierRuns();
+  const pick = list[index];
+  if (!pick) return;
+  list.splice(index, 1);
+  try { localStorage.setItem(ARCHIVE_KEY, JSON.stringify(list)); } catch { /* storage is a convenience */ }
+  setAside(G); // the run being left goes on the list in its place
+  runGen++;
+  rewriteTried.clear();
+  G = pick.G;
+  ui = { ...ui, sel: PROFILE_BY_ID[ui.sel] ? ui.sel : "rosa", view: "list", drafts: {}, quote: {}, salary: {}, equity: {}, metrics: {}, confirm: null, counter: null, status: G.status === "playing" ? `Day ${G.day}. This run is back.` : "", setup: false, company: false };
+  composeFor = "";
+  save();
+  drawAll();
+  toLatest();
 }
 
 async function connect(): Promise<void> {
