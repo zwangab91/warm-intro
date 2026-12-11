@@ -114,7 +114,7 @@ about $0.008 on a model priced at $0.10 in and $0.50 out per million tokens.
 
 ## 7. Size of the code and text
 
-- `src/` is 12 files. `dist/index.html` is 130,990 bytes with everything inlined.
+- `src/` is 11 files. `dist/index.html` is 130,990 bytes with everything inlined.
 - Tests: 18 unit tests, 15 page checks, and three whole runs played through the built page by bots
   (`npm run e2e`, 17 checks). All pass.
 

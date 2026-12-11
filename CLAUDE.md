@@ -9,6 +9,12 @@ Claude artifact.
 history of four versions and why this one is the base, what the other branches contain, and the open
 questions.
 
+`reports/Warm Intro game plan.md` is a proposed plan for where the game goes next (11 December 2026):
+six stages, each with a page to play and a gate to pass, starting with an outside playtest. The owner
+has not approved it yet, so check with them before building from it. The research behind it is in
+`research_notes/Warm Intro game plan/`; `local_measurements.md` there holds bot measurements of the
+current build.
+
 ## Commands
 
 Node 22.
