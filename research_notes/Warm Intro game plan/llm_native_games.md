@@ -14,7 +14,7 @@ State of things as of 2026-12-11. Scope: games whose core play depends on a lang
 
 ### Takeaway
 
-The category is real but commercially small. The best-selling standalone LLM-native game with an official figure is AI2U at "over 100,000 copies across all platforms" (October 2026), and most others have a few hundred Steam reviews. The audiences in the millions were reached by free web, Discord and mobile titles (Infinite Craft, Death by AI, Status) or by mainstream games where the language model is a side feature (inZOI, Where Winds Meet, Fortnite, PUBG).
+The category is real but commercially small. The best-selling standalone LLM-native game with an official figure is AI2U, at over 100,000 copies across all platforms (October 2026), and most others have a few hundred Steam reviews. The audiences in the millions were reached by free web, Discord and mobile titles (Infinite Craft, Death by AI, Status) or by mainstream games where the language model is a side feature (inZOI, Where Winds Meet, Fortnite, PUBG).
 
 ### Cited Findings
 
@@ -24,10 +24,10 @@ The category is real but commercially small. The best-selling standalone LLM-nat
 
 | Title | Developer / publisher | Steam release | US price | Reviews, all purchasers | Reviews, Steam purchasers | In game at pull |
 |---|---|---|---|---|---|---|
-| [AI2U: With You 'Til The End](https://store.steampowered.com/app/2880730) | AlterStaff / AlterStaff, Neverland Entertainment | Early access January 2025; 1.0 on Aug 12, 2026 | $14.99 list ($8.84 at 41% off that day) | 3,103, 88.0% positive (Very Positive) | 2,818, 87.8% | 171 |
+| [AI2U: With You 'Til The End](https://store.steampowered.com/app/2880730) | AlterStaff / AlterStaff, Neverland Entertainment | Early access (first reviews January 2025); 1.0 on Aug 12, 2026 | $14.99 list ($8.84 at 41% off that day) | 3,103, 88.0% positive (Very Positive) | 2,818, 87.8% | 171 |
 | [Whispers from the Star](https://store.steampowered.com/app/3730100) | Anuttacon | Aug 14, 2025 | $9.99 | 1,698, 80.6% (Very Positive) | 1,669, 80.9% | 1 |
 | [AI Dungeon](https://store.steampowered.com/app/1519310) | Latitude | Jul 28, 2022 (older) | no price shown | 796, 51.1% (Mixed) | 278, 39.2% (Mostly Negative) | 2 |
-| [AI Roguelite](https://store.steampowered.com/app/1889620) | Max Loh | First reviews March 2022; 1.0 on Oct 25, 2023 | $14.99 | 657, 82.8% (Very Positive) | 627, 82.8% | 45 |
+| [AI Roguelite](https://store.steampowered.com/app/1889620) | Max Loh | First reviews March 2022; release date shown as Oct 25, 2023 | $14.99 | 657, 82.8% (Very Positive) | 627, 82.8% | 45 |
 | [Pick Me Pick Me](https://store.steampowered.com/app/3189430) | Optillusion | May 28, 2025 | free | 540, 64.3% (Mixed) | n/p | n/p |
 | [Doki Doki AI Interrogation](https://store.steampowered.com/app/2844700) | YAMADA | May 24, 2024 | $3.49 | 518, 81.5% (Very Positive) | 487, 81.3% | n/p |
 | [SQUARE ENIX AI Tech Preview: The Portopia Serial Murder Case](https://store.steampowered.com/app/2280000) | Square Enix | Apr 23, 2023 (older) | free | 479, 16.1% (Very Negative) | n/p | n/p |
@@ -45,13 +45,34 @@ The category is real but commercially small. The best-selling standalone LLM-nat
 
 | Title | Developer | Release | US price | Reviews, all purchasers | What the store page says it is |
 |---|---|---|---|---|---|
-| [吾皇万岁](https://store.steampowered.com/app/3634340) | AI GAME STUDIO | Jun 5, 2026 | $4.99 | 465, 69.2% (Mixed) | Play a young monarch in an ancient Chinese dynasty and answer court memorials |
+| [吾皇万岁](https://store.steampowered.com/app/3634340) | AI GAME STUDIO | Jun 5, 2026 | $4.99 | 465, 69.2% (Mixed) | Rule as "a young monarch" of an ancient Chinese dynasty; "Each vermilion note harbors danger" |
 | [Astrobuilder](https://store.steampowered.com/app/3105960) | wastudio | Aug 13, 2026 (first reviews May 26, 2026) | $14.99 | 371, 88.1% (Very Positive) | "An AI-driven space management RPG" with "600+ NPCs whose lives and relationships evolve over time" |
 | [Magi Scapes](https://store.steampowered.com/app/2990190) | AutoGame | Oct 28, 2026 | $13.99 | 210, 68.1% (Mixed); last 30 days 21 up, 19 down | "A pixel-art sandbox with deeply customizable AI NPCs" |
 | [Saga & Seeker](https://store.steampowered.com/app/3522640) | Dagdoria Studio | Feb 26, 2026 | $9.99 | 184, 56.5% (Mixed) | A "storycrafting game" generating tales with chosen characters |
 | [AI Society](https://store.steampowered.com/app/4468180) | b8ve | Mar 20, 2026 | $9.99 | 30, 60.0% (Mixed) | Build a town or run a game studio "staffed by AI characters"; "Runs 100% locally on your machine" |
 | [Hostage Down](https://store.steampowered.com/app/4596790) | Pooandplay | Jun 10, 2026 | $9.99 | 1 | Negotiate a ransom by microphone |
 | [ZeroOne Terminal](https://store.steampowered.com/app/4249890) | Jolt | Feb 1, 2026 | $4.99 | 1 | "Learn to predict which startups win by investing in hundreds of startups over 20 years of tech history. Interrogate founders" |
+
+#### What developers disclose on Steam about AI at run time [official, store pages read 2026-12-11]
+
+Steam store pages carry an "AI Generated Content Disclosure" written by the developer, and some now also carry a line naming the outside AI service the game connects to.
+
+- Suck Up!: "Players interact with AI characters using their voice, and the AI responds in real time based on tone and strategy." Connects to "ChatGPT from OpenAI". — [Steam store](https://store.steampowered.com/app/2726370)
+- AI2U: "None of the art assets in the game are AI-generated... In-game chat is dynamically generated using LLM and text-to-speech technology". Connects to "Azure OpenAI Service / Gemini LLM / Minimax TTS". — [Steam store](https://store.steampowered.com/app/2880730)
+- AI Roguelite: "heavily uses AI to live-generate in-game content such as text, images, and sound effects. It also uses AI to make a variety of game mechanics decisions in real time." Connects to "Google Gemini". — [Steam store](https://store.steampowered.com/app/1889620)
+- Retail Mage: "uses GenAI at run time in our game engine to power various gameplay mechanics... We did not use AI generation for any of our art assets, nor for the NPC customer motivations, personalities, or quests." — [Steam store](https://store.steampowered.com/app/3224380)
+- 1001 Nights: "an adaptive LLM-based storytelling system... based on a language model called DeepSeek", drawing on "our original hand-written story frameworks by paid writers"; "All traditional game art assets are hand-crafted by our talented human artists." — [Steam store](https://store.steampowered.com/app/2542850)
+- Saga & Seeker: "a generative text adventure. Its text contents are generated by AI in response to the player's text input." Connects to "Claude". — [Steam store](https://store.steampowered.com/app/3522640)
+- ZeroOne Terminal: "Players interview AI-generated startup founders through free-form text dialogue." Connects to "OpenRouter". — [Steam store](https://store.steampowered.com/app/4249890)
+- Pick Me Pick Me: the AI acts "as an NPC that players can interact with and attempt to date". Connects to "ChatGPT". — [Steam store](https://store.steampowered.com/app/3189430)
+- Astrobuilder: "uses a large language model (LLM) in certain parts to reason about NPC behavior and provide strategic guidance." — [Steam store](https://store.steampowered.com/app/3105960)
+- AI Society: "uses local generative AI (via Ollama) to power each character's behavior, dialogue, and decision-making... no data is sent to external servers." — [Steam store](https://store.steampowered.com/app/4468180)
+- 吾皇万岁: "Integrated AI models enable free chat interactions with NPCs." — [Steam store](https://store.steampowered.com/app/3634340)
+- Hostage Down: a language model "generates kidnappers' responses in real-time", with "strict moderation filters". — [Steam store](https://store.steampowered.com/app/4596790)
+- Where Winds Meet: "AI-driven NPC text and voice chat that responds to player input in real time". — [Steam store](https://store.steampowered.com/app/3564740)
+- inZOI: "a small language model (sLM) enables Zoi characters to exhibit autonomous behaviors and thought processes." — [Steam store](https://store.steampowered.com/app/2456740)
+- Whispers from the Star: "fully voiced, AI-powered conversations and performances created in collaboration with an actor". — [Steam store](https://store.steampowered.com/app/3730100)
+- MIMESIS carries no AI disclosure on its store page. — [Steam store](https://store.steampowered.com/app/2827200)
 
 #### Per-title facts
 
@@ -143,12 +164,12 @@ The category is real but commercially small. The best-selling standalone LLM-nat
 | [inZOI](https://store.steampowered.com/app/2456740) | inZOI Studio / KRAFTON | Mar 27, 2025 (still on 0.x versions) | $39.99 | 34,273, 77.8% (Mostly Positive); last 30 days 460 up, 81 down | 3,687 |
 | [MIMESIS](https://store.steampowered.com/app/2827200) | ReLU Games / KRAFTON | Oct 27, 2025 | $9.99 | 11,126, 84.6% (Very Positive); last 30 days 186 up, 15 down | 404 |
 
-- **Where Winds Meet** had "ten million pre-registrations" and "hundreds of thousands of players" on Steam at launch; the AI chat with NPCs is optional and is not mentioned on the Steam store page. [secondary: PCGamesN, updated 2025-11-15] — [PCGamesN](https://www.pcgamesn.com/where-winds-meet/reception-ai-chatbots)
+- **Where Winds Meet** had "ten million pre-registrations" and "hundreds of thousands of players" on Steam at launch; the article said the AI chat with NPCs was not mentioned on the Steam store page. [secondary: PCGamesN, updated 2025-11-15] — [PCGamesN](https://www.pcgamesn.com/where-winds-meet/reception-ai-chatbots). By 2026-12-11 the store page's AI disclosure does describe it (quoted above).
 - Players found that they could "end a quest just by rephrasing everything the NPC said back as a question" (the "Metal Gear method"), and erotic role-play posts were removed; the writer would not trade "thoughtful, well-written characters for this junk". [press, 2025-12-03] — [Kotaku](https://kotaku.com/where-winds-meet-ai-npc-llm-chatgpt-steam-2000650074)
 - **inZOI** drew "over 87,000 players" at the same time on launch day, lost 85% of them in two weeks and fell below The Sims 3 six weeks after launch, per SteamDB. [secondary: TheGamer via OpenCritic, 2025-06-10] — [OpenCritic](https://opencritic.com/news/17698/there-are-currently-more-players-playing-a-16-year-old-sims-game-than-inzoi-with-the-game-dropping-98-percent-of-its-players-in-under-three-months)
 - inZOI sold over one million copies in its first week, and Krafton argues sales per update matter more than concurrent players. [search summary; article body not retrievable] — [PC Gamer](https://www.pcgamer.com/games/life-sim/would-be-sims-competitor-inzois-publisher-says-steam-concurrents-arent-as-important-as-sales-which-is-only-technically-correct). SteamSpy's owner bracket is 1 to 2 million [third-party estimate: SteamSpy] — [SteamSpy](https://steamspy.com/app/2456740)
 - inZOI's "Smart Zoi" uses a small on-device language model to choose among the game's existing actions (January 2025, older). — [NVIDIA](https://www.nvidia.com/en-us/geforce/news/nvidia-ace-autonomous-ai-companions-pubg-naraka-bladepoint/). Patch v0.12.0 on 2026-12-02 added typed commands: "When Smart Zoi is enabled, Zois can be commanded to do certain tasks by entering the desired task in natural language". [official] — [Steam announcement](https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1851095567567535)
-- **MIMESIS** sold over one million copies. [official, 2025-12-19] — [Steam announcement](https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1819386365093302). Its store page describes "Monsters that copy your friends' voices and behavior". [official] — [Steam store](https://store.steampowered.com/app/2827200). Whether a language model runs during play is not stated there.
+- **MIMESIS** sold over one million copies. [official, 2025-12-19] — [Steam announcement](https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1819386365093302). Its store page describes "Monsters that copy your friends' voices and behavior" and carries no AI-content disclosure, so nothing there indicates a language model at run time. [official] — [Steam store](https://store.steampowered.com/app/2827200). It belongs here as the best-selling game built on an "AI imitates the players" mechanic, not as a confirmed LLM game.
 - **Fortnite AI Darth Vader (Epic, May 2025)**: a boss character players could talk to. "Epic used Google's Gemini 2.0 model to generate the wording of Vader's responses" and ElevenLabs for the voice; players set about "tricking the AI into swearing and saying slurs", and SAG-AFTRA filed an unfair labor complaint. [press, 2025-05-20] — [Futurism](https://futurism.com/fortnite-ai-darth-vader-controversy). Epic issued a hotfix. [search summary; page not read] — [eWeek](https://www.eweek.com/news/fortnite-ai-darth-vader-sag-aftra-complaint/)
 - Epic later unveiled "Conversations", an Experimental feature letting island creators add AI NPCs. [press, updated 2026-04-20] — [Wccftech](https://wccftech.com/sag-aftra-files-unfair-labor-practice-charge-over-ai-darth-vader-in-fortnite/)
 - **PUBG Ally (Krafton)**: a voice-controlled AI squadmate. A PC-café test had 1,046 paid participants and 38,956 sessions over 28 days, followed by a two-week live beta with a survey across 141 countries. Net recommendation was +25.1 points; players rated it out of 5 at 2.58 for combat skill and 2.99 for command following; 50.0% saw it as a tool, 31.5% a companion, 18.5% a teammate. [official technical report, September 2026] — [Krafton AI, arXiv 2609.29837](https://arxiv.org/abs/2609.29837)
@@ -173,8 +194,10 @@ The category is real but commercially small. The best-selling standalone LLM-nat
 
 - Paid, standalone LLM-native games have so far topped out near 100,000 copies. Everything that reached millions was free at the door or was a mainstream game with a chat feature attached.
 - Review scores do not track the amount of AI. The best-reviewed titles (Uncover the Smoking Gun at 96%, AI2U at 88%, Astrobuilder at 88%) wrap conversation in puzzles, levels or a management system. The pure "talk to the NPC" games sit at Mixed (Suck Up!, Vaudeville, Pick Me Pick Me).
-- The two closest relatives of a startup-founder simulation on Steam are a startup-investing game with one review (ZeroOne Terminal) and ruler simulations answered through documents (Chongzhen, 吾皇万岁) with Mixed reviews. The idea is lightly tested and unproven, not validated.
+- The closest relatives of a startup-founder simulation on Steam are a startup-investing game with one review (ZeroOne Terminal), two ruler simulations with Mixed reviews (Chongzhen, 吾皇万岁) and one well-reviewed management game that uses a language model for NPC behaviour (Astrobuilder). The idea is lightly tested and unproven, not validated.
 - Several 2026 launches run entirely on the player's machine (Vaudeville, AI Society, the AI2U prototype add-on). Local inference has become a normal option for small studios.
+- Steam now shows buyers which outside AI service a game connects to (OpenAI, Gemini, Claude, OpenRouter in the pages read). A Steam release of a cloud-backed game would carry that line next to a disclosure the developer writes.
+- The better-reviewed titles tend to say plainly that art and authored story are human-made and that the model handles live responses (AI2U, Retail Mage, 1001 Nights).
 
 ### Gaps
 
@@ -333,7 +356,7 @@ The recurring failures are that the player talks the model into the win, charact
 - In the same study players named the advantages of free-text NPCs as "high degree of freedom" (90 of 130) and "strong immersion" (31), and the drawbacks as "time-consuming and laborious" (33), "lack of guidance" (21) and "poor stability/controllability" (19). The authors recommend a hybrid of "traditional preset options with natural language input" plus prompts and guidance. — [Hsu et al., arXiv 2604.10107](https://arxiv.org/abs/2604.10107)
 - That study's limits: a university prototype, one session, students aged 18 to 30, one small model (GPT-4.1-mini), and free text and generated replies changed together. — [Hsu et al., arXiv 2604.10107](https://arxiv.org/abs/2604.10107)
 - Square Enix's 2023 typed-command Portopia demo sits at 16.1% positive; typing-friction words appear in 14.1% of its English reviews (older). [Steam data and my computation] — [Steam store](https://store.steampowered.com/app/2280000)
-- Voice is now a common alternative: Whispers from the Star takes text, voice or video. — [Notebookcheck](https://www.notebookcheck.net/Steam-launch-New-interactive-fiction-game-debuts-to-Very-Positive-reviews-may-divide-gamers-over-heavy-AI-integration.1087821.0.html). Dead Meat takes "voice or keyboard". — [Steam store](https://store.steampowered.com/app/2628740). Death by AI peaked at 35 million voice characters a day. — [Discord](https://discord.com/build-case-studies/playroom)
+- Voice is now a common alternative: in Suck Up! "Players interact with AI characters using their voice". — [Steam store](https://store.steampowered.com/app/2726370). Whispers from the Star takes text, voice or video. — [Notebookcheck](https://www.notebookcheck.net/Steam-launch-New-interactive-fiction-game-debuts-to-Very-Positive-reviews-may-divide-gamers-over-heavy-AI-integration.1087821.0.html). Dead Meat takes "voice or keyboard". — [Steam store](https://store.steampowered.com/app/2628740). Death by AI peaked at 35 million voice characters a day. — [Discord](https://discord.com/build-case-studies/playroom)
 
 #### Design responses with evidence
 
@@ -346,6 +369,7 @@ The recurring failures are that the player talks the model into the win, charact
 - **Go local to remove cost and shutdown risk.** Vaudeville's local rebuild "keeps the game alive forever". [official] — [Steam announcement](https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/1817483467040523). The known price: a 3-billion-parameter local model "proved insufficient for distinct NPC personality". — [Mian et al., arXiv 2611.05427](https://arxiv.org/abs/2611.05427)
 - **Small specialised models.** Hidden Door says "our tuned 1.7B model beat a 120B general model" on its narrative tasks. [vendor claim] — [Hidden Door](https://www.hiddendoor.co/). Status cut costs "10x" by moving off a frontier model. — [AI Gamechangers](https://aigamechangers.substack.com/p/thats-the-beauty-of-the-llm-infinite)
 - **Wrap conversation in authored structure.** AI2U: "This is a proper use of an LLM. The devs fed it the plot they wanted, framed the structure of the world, and let it ride." [user review, 2026-01-15] — [Steam reviews](https://steamcommunity.com/app/2880730/reviews/). Whispers from the Star: "like a Sierra game come alive... the AI (subtly) redirects you back to the game path". [user review, 43 helpful] — [Steam reviews](https://steamcommunity.com/app/3730100/reviews/)
+- **Keep people, motives and art human-authored, and use the model for responsiveness.** Retail Mage's developers "did not use AI generation for any of our art assets, nor for the NPC customer motivations, personalities, or quests". [official] — [Steam store](https://store.steampowered.com/app/3224380). 1001 Nights adapts "hand-written story frameworks by paid writers" with hand-made art. [official] — [Steam store](https://store.steampowered.com/app/2542850). AI2U states that none of its art is AI-generated. [official] — [Steam store](https://store.steampowered.com/app/2880730)
 - **Cap usage with a budget.** Status sells "energy"; Friends & Fables gives 25 free turns a day. — [PocketGamer.biz](https://www.pocketgamer.biz/how-status-created-a-million-user-ai-social-simulation-in-a-month/); [fables.gg pricing](https://fables.gg/pricing). Players resent this when it is added later: AI Dungeon was "bullied into making their free game free again". [user review, 2022-12-14, older] — [Steam reviews](https://steamcommunity.com/app/1519310/reviews/)
 - **Unsolved for free-form NPCs: exact replay.** "A game cannot trivially save and restore runtime-generated LLM-based NPC dialogue", and standard testing "does not work on outputs that are different every time". — [Mian et al., arXiv 2611.05427](https://arxiv.org/abs/2611.05427)
 
@@ -455,7 +479,7 @@ Agent-society research did reach consumers, in inZOI's Smart Zoi and several sma
 - **Vending-Bench 2 (Andon Labs)**: an AI agent runs a vending business for a simulated year from $500, using 3,000 to 6,000 messages and 60 to 100 million output tokens per run; the best model scored $16,843.41 against about $63k for a good strategy. The page mentions no version for human players. [official, read 2026-12-11] — [Andon Labs](https://andonlabs.com/evals/vending-bench-2). Original paper February 2025. — [arXiv 2502.15840](https://arxiv.org/abs/2502.15840)
 - **CEO-Bench (Princeton, June 2026)**: an AI agent runs a subscription-software startup for 500 days from $1M, with 34 tools, a 19-table database and 26 customer groups. The best model run reached $12.63M, a simple rule-based baseline $15.76M, and the estimated upper bound is $2.2B. Fundraising, compliance and security are left out, and the best run cost up to $348 in API fees. — [CEO-Bench, arXiv 2606.18543](https://arxiv.org/abs/2606.18543)
 - At least ten more business-running benchmarks appeared in 2026 (CoffeeBench, MerchantBench, Business Arena, FM-Bench, E-Commerce Bench, CEO Arena, EnterpriseBench, KiranaBench, AutoVend, OutfitterBench); none presents itself as a game for people. — for example [CoffeeBench, arXiv 2606.16613](https://arxiv.org/abs/2606.16613) and [CEO Arena, arXiv 2609.34821](https://arxiv.org/abs/2609.34821)
-- The nearest commercial games: ZeroOne Terminal, about picking startups and interrogating founders, has 1 review ten months after release. [Steam data] — [Steam store](https://store.steampowered.com/app/4249890). Strategy or management accounts for 1 of the survey's 53 games. — [Xu et al., arXiv 2607.00527](https://arxiv.org/abs/2607.00527)
+- The nearest commercial games: ZeroOne Terminal, in which "Players interview AI-generated startup founders through free-form text dialogue" before investing, has 1 review ten months after release at $4.99. [official description and Steam data] — [Steam store](https://store.steampowered.com/app/4249890). Strategy or management accounts for 1 of the survey's 53 games. — [Xu et al., arXiv 2607.00527](https://arxiv.org/abs/2607.00527)
 
 ### Inferences
 
@@ -531,7 +555,7 @@ The published view in 2026 is cautious: AI's proven value in games is cost and p
 - The outcome and terms of Character.AI's bankruptcy sale, and the identity of "Smirks and Pangs Acquisition LLC", which appears only on Sacra's page.
 - Usage and revenue for Janitor AI and Chai, and whether Status's later retention recovered.
 - Usage of Fortnite's AI Vader and of Epic's "Conversations" feature.
-- Whether MIMESIS runs a language model during play, and whether the Steam app "Bside: Desktop Mate" by BIIBIT is the game studied in the bounded-autonomy paper.
+- Whether MIMESIS runs a language model during play (its store page has no AI disclosure, which suggests not), and whether the Steam app "Bside: Desktop Mate" by BIIBIT is the game studied in the bounded-autonomy paper.
 - Valve's own policy text on player-supplied API keys.
 - The content of Matthew Ball's 2026 deck, Naavik's coverage, any 2025 or 2026 a16z Games thesis, the paywalled parts of the AI and Games and 404 Media articles, and any conference post-mortems.
 - Launch dates and business models for Death by AI and Infinite Craft beyond what the cited pages state.
