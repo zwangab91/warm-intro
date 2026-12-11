@@ -9,6 +9,7 @@
     "test": "node --import tsx --test test/*.test.ts",
     "build": "node build.mjs",
     "pagecheck": "python3 test/page_check.py",
+    "e2e": "python3 test/e2e_play.py",
     "sim": "node --import tsx test/sim.ts"
   },
   "devDependencies": {

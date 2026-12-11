@@ -90,7 +90,13 @@ function lastFromThem(s: GameState, id: string): Message | null {
   return null;
 }
 
-export function makeBot(o: BotOpts) {
+/** One thing a bot did, in the terms a person at the page would do it. */
+export type BotAction =
+  | { do: "send"; to: string; body: string; attachment?: Attachment }
+  | { do: "sign"; from: string }
+  | { do: "counter"; from: string; postMoney: number };
+
+export function makeBot(o: BotOpts, onAction?: (a: BotAction) => void) {
   const mem: BotMemory = { contacted: new Set(), passAt: {}, quote: {}, offer: {}, answered: {}, offerOut: new Set() };
   const QUOTE0: Record<string, number> = { rosa: 450, antoine: 350, dee: 1400, bao: 2400 };
   const OFFER0: Record<string, { salary: number; equityPct: number }> = {
@@ -105,6 +111,7 @@ export function makeBot(o: BotOpts) {
     const ctx = readContext(s, id);
     const r = sendEmail(s, id, text, att);
     if (!r.ok) return false;
+    onAction?.({ do: "send", to: id, body: text, attachment: att });
     processEmail(s, r.messageId, scriptedRead(text, ctx));
     mem.contacted.add(id);
     const last = lastFromThem(s, id);
@@ -193,9 +200,12 @@ export function makeBot(o: BotOpts) {
     sentToday = 0;
     for (const card of Object.values(s.cards)) {
       if (card.status !== "open" || s.status !== "playing") continue;
-      if (card.kind === "safe") acceptCard(s, card.id);
-      else if (o.counter && card.counters === 0) counterCard(s, card.id, roundTo(card.postMoney * 1.05, 0.5e6));
-      else if (!card.counterPending) acceptCard(s, card.id);
+      const sign = () => { if (acceptCard(s, card.id).ok) onAction?.({ do: "sign", from: card.from }); };
+      if (card.kind === "safe") sign();
+      else if (o.counter && card.counters === 0) {
+        const postMoney = roundTo(card.postMoney * 1.05, 0.5e6);
+        if (counterCard(s, card.id, postMoney).ok) onAction?.({ do: "counter", from: card.from, postMoney });
+      } else if (!card.counterPending) sign();
     }
     if (s.status !== "playing") return;
 
