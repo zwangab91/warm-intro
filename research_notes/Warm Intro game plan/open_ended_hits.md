@@ -100,7 +100,8 @@ GTA VI status
 - Price: $79.99 for the standard edition (per Wikipedia and launch coverage). Take-Two's release and Rockstar's page, as read, do not state a price. — [Wikipedia: Grand Theft Auto VI](https://en.wikipedia.org/wiki/Grand_Theft_Auto_VI)
 - Reception: Metacritic 98 on PS5 and 99 on Xbox from 180 reviews; the user score was review-bombed to 3.7 and had settled near 6.2 by 11 December; Game of the Year at The Game Awards 2026 (per Wikipedia). — [Wikipedia: Grand Theft Auto VI](https://en.wikipedia.org/wiki/Grand_Theft_Auto_VI)
 - Third-party estimate: Sensor Tower put digital pre-orders at 24.58 million, worth about $2.36 billion, about 75% on PS5 (per Wikipedia). — [Wikipedia: Grand Theft Auto VI](https://en.wikipedia.org/wiki/Grand_Theft_Auto_VI)
-- No PC version at launch, and the online mode did not ship with the single-player game. — [Engadget, 29 August 2026](https://www.engadget.com/2246918/video-games-rival-gta-6-budget/)
+- The online mode did not ship with the single-player game. — [Engadget, 29 August 2026](https://www.engadget.com/2246918/video-games-rival-gta-6-budget/)
+- There was no PC version at launch (per Wikipedia; Take-Two's release table lists only the two consoles). — [Wikipedia: Grand Theft Auto VI](https://en.wikipedia.org/wiki/Grand_Theft_Auto_VI); [Take-Two Q2 FY2027 results (Finviz copy)](https://finviz.com/news/419503/take-two-interactive-software-inc-reports-results-for-fiscal-second-quarter-2027)
 - Take-Two's guidance (9 November 2026): net bookings of $8.0 to $8.2 billion for the year to March 2027 and $3.27 to $3.42 billion for the December quarter, with operating costs up 21% mainly on GTA VI marketing. — [GamesBeat, 9 November 2026](https://gamesbeat.com/take-two-reports-bookings-for-fiscal-q2-of-1-6b-down-18-and-below-expectations/)
 
 GTA VI budget and team (no official figure exists)
@@ -181,7 +182,7 @@ Mods
 
 ### Takeaway
 
-Five of the six were started by one person and the sixth by a very small remote team; time from first prototype to first public release ranged from about four months (Terraria) to over four years (Stardew Valley). All launched at $20 or less, four used a free demo or web build before launch, and all kept updating for years, with the solo developers slowing down sharply after the breakout.
+Five of the six were started by one person and the sixth by a very small remote team; time from first prototype to first public release ranged from about four months (Terraria) to over four years (Stardew Valley). Five cost $20 or less today (Factorio is $35 and never discounted), four used a free demo or web build before launch, and all kept updating for years, with the solo developers slowing down sharply after the breakout.
 
 ### Cited Findings
 
@@ -268,7 +269,7 @@ Schedule I
 
 ### Takeaway
 
-The first public version was almost always tiny and often free, and the breakout followed it by anything from six weeks to sixteen years: fast for small arcade-like loops, slow for deep simulations. The makers credit a familiar or self-evident core action, a few systems that interact, leaving room for the player's imagination, building in public, and luck; long life came from player-set goals, mods and multiplayer added after the core was proven.
+The first public version was almost always tiny and often free, and the breakout followed it by anything from about three months to sixteen years: fast for small arcade-like loops, slow for deep simulations. The makers credit a familiar or self-evident core action, a few systems that interact, leaving room for the player's imagination, building in public, and luck; long life came from player-set goals, mods and multiplayer added after the core was proven.
 
 ### Cited Findings
 
@@ -280,7 +281,7 @@ How small the first public version was, and how long the breakout took
 | Vampire Survivors | 31 March 2021: free web game on itch.io | 30,000 concurrent Steam players in late January 2022 | 10 months (6 weeks after reaching Steam) | [itch.io](https://poncle.itch.io/vampire-survivors), [Wikipedia](https://en.wikipedia.org/wiki/Vampire_Survivors) |
 | Balatro | Late May 2023: public beta, then a 50-round demo | 119,000 Steam sales on launch day, 20 February 2024 | 9 months | [LocalThunk](https://localthunk.com/blog/balatro-timeline-3aarh) |
 | Schedule I | 9 December 2024: free demo | Early Access launch, 24 March 2025 | 3.5 months | [Steam](https://store.steampowered.com/app/3205720/Schedule_I_Free_Sample/), [Alinea Analytics](https://alineaanalytics.com/blog/steam_april_2025/) |
-| Factorio | Early 2013: demo of three tutorial missions plus paid alpha | Steam Early Access 25 February 2016; 1 million on 26 May 2017 | 3 to 4 years | [Wikipedia](https://en.wikipedia.org/wiki/Factorio), [Friday Facts 192](https://www.factorio.com/blog/post/fff-192) |
+| Factorio | By early 2013 (exact date not confirmed): demo of three tutorial missions plus paid alpha | Steam Early Access 25 February 2016; 1 million on 26 May 2017 | 3 to 4 years | [Factorio Wiki](https://wiki.factorio.com/Version_history/0.1.0), [Wikipedia](https://en.wikipedia.org/wiki/Factorio), [Friday Facts 192](https://www.factorio.com/blog/post/fff-192) |
 | RimWorld | 4 November 2013: first public alpha for backers | Steam in summer 2016; 1 million by 31 January 2018 | 2.5 to 4 years | [Wikipedia](https://en.wikipedia.org/wiki/RimWorld), [Ludeon](https://ludeon.com/blog/2018/01/one-million-copies-sold) |
 | Dwarf Fortress | 8 August 2006: free alpha | Paid edition 6 December 2022: 160,000 in 24 hours | 16 years | [Wikipedia](https://en.wikipedia.org/wiki/Dwarf_Fortress), [Game Developer](https://www.gamedeveloper.com/business/dwarf-fortress-has-topped-800-000-sales-in-just-over-a-year) |
 | Terraria | 16 May 2011: the full paid game | 50,000 sales on day one | None | [Wikipedia](https://en.wikipedia.org/wiki/Terraria) |
@@ -301,7 +302,7 @@ Player-set goals, creative modes, mods and multiplayer
 - Player-set goals: Minecraft has "almost no goals" except those players make. — [MIT Technology Review](https://www.technologyreview.com/2013/06/14/177798/the-secret-to-a-video-game-phenomenon/)
 - Mods: over 200,000 for Minecraft's Java edition (March 2025, per Wikipedia); 69,136 Workshop items for RimWorld; over 30,000 for Stardew Valley (per Wikipedia); 7,003 on Factorio's portal for the current version. — [Wikipedia: Minecraft modding](https://en.wikipedia.org/wiki/Minecraft_modding); [Steam Workshop: RimWorld](https://steamcommunity.com/workshop/browse/?appid=294100&browsesort=mostrecent&section=readytouseitems); [Wikipedia: Stardew Valley](https://en.wikipedia.org/wiki/Stardew_Valley); [Factorio mod portal](https://mods.factorio.com/)
 - Terraria's mod loader averaged 237,000 daily players against 461,000 for the base game on PC. — [Re-Logic (Steam announcements feed)](https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=105600&count=12&maxlength=9000&feeds=steam_community_announcements)
-- Multiplayer was added after the single-player core in most cases: Minecraft survival multiplayer 15 months after the first build, Stardew Valley 2.5 years after launch, Vampire Survivors online co-op three years after 1.0; Schedule I added co-op ten weeks before launch. — [Minecraft Wiki](https://minecraft.wiki/w/Timeline_of_events); [Wikipedia: Stardew Valley](https://en.wikipedia.org/wiki/Stardew_Valley); [Wikipedia: Vampire Survivors](https://en.wikipedia.org/wiki/Vampire_Survivors); [TVGS (Steam announcements feed)](https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=3164500&count=60&maxlength=240&feeds=steam_community_announcements)
+- Multiplayer was added after the single-player core in most cases: Minecraft got creative multiplayer three weeks after the first build and survival multiplayer 15 months after it, Stardew Valley got multiplayer 2.5 years after launch, Vampire Survivors got online co-op three years after 1.0; Schedule I added co-op ten weeks before launch. — [Minecraft Wiki](https://minecraft.wiki/w/Timeline_of_events); [Wikipedia: Stardew Valley](https://en.wikipedia.org/wiki/Stardew_Valley); [Wikipedia: Vampire Survivors](https://en.wikipedia.org/wiki/Vampire_Survivors); [TVGS (Steam announcements feed)](https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=3164500&count=60&maxlength=240&feeds=steam_community_announcements)
 - Player-run uses the maker did not plan: GTA role-play servers reached 250,000 concurrent users in April 2021 (per Wikipedia). — [Wikipedia: Grand Theft Auto modding](https://en.wikipedia.org/wiki/Grand_Theft_Auto_modding)
 
 ### Inferences
@@ -349,13 +350,13 @@ The failures share a pattern: a small team sold an unfinished, system-heavy sand
 ## Decision-relevant takeaways
 
 - Put a tiny free playable in public early. Minecraft, Vampire Survivors, Balatro and Schedule I each had a free browser build or demo out 3 to 20 months before their breakout. A single self-contained web page already fits this pattern.
-- Plan for a gap. The breakout came 6 weeks to 20 months after the first public version for short loops and 2.5 to 16 years for deep simulations. Budget time and energy for it, and do not read a quiet first month as failure (Balatro had 48 wishlists after its first).
+- Plan for a gap. The breakout came 3 to 20 months after the first public version for the fast cases and 2.5 to 16 years for deep simulations. Budget time and energy for it, and do not read a quiet first month as failure (Balatro had 48 wishlists after its first).
 - Keep rules few and visible, and let wording supply colour. Sylvester's player-model principle says a rule the player cannot perceive is worth nothing; players read more story into simple events than the mechanics hold. Deterministic rules with model-written voices match that advice.
 - Consider a pacing layer before more systems. RimWorld's storyteller picks the next event from the state of the game, eases off when the player is weak, and comes in selectable styles. It is rule design, not content, and it creates replay value.
 - Rely on a familiar frame for onboarding, then add an in-game reference for hidden rules. Balatro leaned on solitaire and poker hands; Minecraft's missing explanations were carried by videos and a wiki for eight years before Mojang added a recipe book.
 - Open-endedness came from goals players set and things they owned, added after the first goal worked: Minecraft's creative mode came from watching players, GTA Online's businesses arrived in its third year, No Man's Sky recovered by adding bases and modes.
 - Mods and player-made content were the largest long-life multiplier where the game was built for them (RimWorld 69,136 Workshop items; about a third of Terraria's PC play is modded), but they came years in, after the core was proven.
-- Price low, raise by stage, and avoid deep discounts. Minecraft went €9.95, €14.95, €20; Factorio has never discounted; RimWorld has never gone below 20% off; the indie launches here were $3 to $19.99.
+- Price low, raise by stage, and avoid deep discounts. Minecraft went €9.95, €14.95, €20; Factorio has never discounted; RimWorld has never been discounted by more than 20%; five of the six indie games in section 4 cost between about $3 and $19.99.
 - Set an update pace one person can keep. Every solo maker here hit a limit right after the breakout: Balatro's update slipped more than a year, Schedule I's maker stopped promising dates and hired. Frequent visible patches matter most in the first weeks.
 - Copy GTA's structure, not its scale. Missions that expose the mechanics, optional threads that reuse them, and long-term ownership are copyable. A budget above $1 billion, about 4,700 staff and eight years are not, and the counter-examples failed by promising breadth they could not finish.
 
