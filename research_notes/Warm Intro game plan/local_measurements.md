@@ -46,7 +46,9 @@ What this shows:
 
 - The limit of three emails a day is the game's one scarce resource, and it binds on 8% of days.
   On most days there is nothing to choose between.
-- After the first ten days, about two days in three consist of pressing End day.
+- After the first ten days, about two days in three have nothing to write. The page's "Skip to next
+  mail" button jumps over them, so the player does not sit through them, but it also means the
+  three-a-day limit is rarely felt.
 - A whole winning run is about 32 emails written.
 
 ## 3. How much there is to read, and how soon it repeats
