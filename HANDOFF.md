@@ -6,7 +6,7 @@ file. Where a line is my inference, and not the owner's statement or something I
 
 ## 1. Where things stand
 
-- **Repository:** `zwangab91/warm-intro`, private. `main` is the version to continue from.
+- **Repository:** `zwangab91/warm-intro`, public. `main` is the version to continue from.
 - **What `main` is:** the first prototype, a startup played through an email inbox. Ten people, three
   emails a day, one goal: a term sheet from a lead investor before day 90. It builds to one
   self-contained page, `dist/index.html` (128 KB), with no runtime dependencies and no server.
@@ -271,8 +271,8 @@ version instead, so treat it as my view and not as the plan.
 
 - **One writer at a time.** From this hand-off on, the Claude Code session owns this repository. The
   chat it came from should be used for thinking, not for commits.
-- The owner prefers quick prototypes they can play, judges by the result, and prefers work done in
-  the cloud and pushed to GitHub. Show a playable page, not a plan.
+- Show a playable page, not a plan, and say what was and was not checked. The owner asked for
+  quick prototypes until the core idea feels right (statement 8 in section 2).
 - Be exact about which version or screen is meant before changing things. I restored the wrong
   version once on Dec 11 by reading "the state before I asked that question" too literally.
 - Git identity and commit trailers: see `CLAUDE.md`.

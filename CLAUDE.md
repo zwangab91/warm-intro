@@ -86,5 +86,5 @@ Rules 1 to 5 and 7 have tests in `test/core.test.ts` and `test/llm.test.ts`; rul
 The live artifact is "Warm Intro", slug `5024c611-081c-45e2-b62f-7a3c0ee5625e`, private to the owner,
 with the capability `{ "sample": {} }`. It is republished in place by uploading `dist/index.html` as
 `index.html` with the artifact tools (`publish_files`, with the slug and the live `base_version`).
-Opened from disk, the same file runs on the pattern reader and scripted replies. Sharing the
-artifact, or making this repository public, is the owner's decision.
+Opened from disk, the same file runs on the pattern reader and scripted replies. This repository is
+public; the artifact is not, and sharing it is the owner's decision.
