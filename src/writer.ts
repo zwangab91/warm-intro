@@ -270,7 +270,7 @@ const CUS_QUESTION: Record<string, Partial<Record<string, string>>> = {
 const CUS_QUESTION_GENERIC: Record<string, string> = {
   price: "What does it cost a month?",
   onboarding: "Who sets this up, and how much of my time does it take?",
-  accuracy: "How do I find out when it gets an entry wrong, and is there an audit trail?",
+  accuracy: "How do I find out when it gets something wrong, and can I check its work?",
   integration: "Does it work with the systems we already use?",
   security: "How do you handle our data?",
   proof: "Who else is using this, and what did it do for them?",
@@ -438,11 +438,11 @@ const NEUTRAL: Record<string, Table> = {
   rosa: {
     any_annoyed: () => "I saw your emails. My days are full. I'll answer when I can sit down.",
     cus_inbound: (x) => x.f.via
-      ? `${x.f.via} told me to talk to you and said you did right by them. I run ${x.org}. Would it work for a place like mine, and what does it cost?`
-      : `I run ${x.org}. Someone I trust told me what ${x.company} is working on, and it is a problem I have. Would it work for a place like mine, and what does it cost?`,
-    cus_pilot_start: (x) => `Okay. Let's try it for ${x.n("days")} days at half price. If it gives me my evenings back, I'll pay the ${money(x.n("price"))}.`,
+      ? `${x.f.via} told me to talk to you and said you did right by them. I run ${x.org}. Would it work for a business like mine, and what does it cost?`
+      : `I run ${x.org}. Someone I trust told me what ${x.company} is working on, and it is a problem I have. Would it work for a business like mine, and what does it cost?`,
+    cus_pilot_start: (x) => `Okay. Let's try it for ${x.n("days")} days at half price. If it saves me the time you say it does, I'll pay the ${money(x.n("price"))}.`,
     cus_pilot_issue: () => "Problem. It got something badly wrong this week, and I only caught it by luck. Can you fix that?",
-    cus_signed: (x) => `It works. I got my evenings back. Sign me up at ${money(x.n("price"))} a month.`,
+    cus_signed: (x) => `It works. It saved me real time. Sign me up at ${money(x.n("price"))} a month.`,
     cus_pilot_extend: (x) => `It's not there yet. I still fix too much by hand. I'll give it ${x.n("days")} more days.`,
   },
   antoine: {
@@ -499,6 +499,86 @@ const NEUTRAL_LIE: Record<string, string> = {
   rosa: "Also, what you told me doesn't match what I hear from others. Be straight with me.",
 };
 
+// ---------------------------------------------------------------------------
+// Said out loud, on a call. Everything else a person says on a call is the same decision they would
+// have written, without the greeting and the sign-off.
+
+const TERSE = new Set(["margo", "tessa"]);
+
+const CALL_HELLO: Record<string, T> = {
+  margo: () => "go ahead. I've got ten minutes.",
+  tessa: () => "two minutes. go.",
+  daniel: (x) => `Hello ${x.founder}. I have a few minutes. What can I do for you?`,
+  arjun: (x) => `Hey ${x.founder}. Good timing. What's on your mind?`,
+  chloe: (x) => `Hi ${x.founder}! Glad you called. What's up?`,
+  sam: (x) => `Hi ${x.founder}. I have a few minutes. Go ahead.`,
+  rosa: (x) => `Hi ${x.founder}. I've got a few minutes. What's up?`,
+  antoine: (x) => `Yes, ${x.founder}. I have a few minutes.`,
+  dee: (x) => `Good morning, ${x.founder}. Go ahead.`,
+  bao: (x) => `Hi ${x.founder}. I've got ten minutes. What do you need?`,
+};
+
+const MEET_Q: Record<"terse" | "formal", Record<string, string>> = {
+  terse: {
+    traction: "start with the numbers. revenue, customers, and how fast both are moving.",
+    product: "what does it actually do for the person paying? one example.",
+    team: "who's building this with you, and why are you the one to do it?",
+    round: "who else is in, and how much are you raising?",
+    proof: "pilots aren't customers. why will these ones convert?",
+    timeline: "you still have a job. when do you jump?",
+  },
+  formal: {
+    traction: "Let's start with the numbers. Where is monthly revenue today, how many customers pay, and how has that moved in the last month?",
+    product: "Walk me through what the product does for one customer, start to finish.",
+    team: "Tell me about the team. Who builds, who sells, and what is missing?",
+    round: "Who else is in the round, and how much are you raising?",
+    proof: "Much of your revenue is still in pilots. Why will they convert?",
+    timeline: "You are not working on this full time yet. When does that change?",
+  },
+};
+
+function meetingQuestion(v: string, x: Ctx): string {
+  const kind = TERSE.has(v) ? "terse" : "formal";
+  const topic = String(x.f.topic ?? "traction");
+  const q = MEET_Q[kind][topic] ?? (kind === "terse" ? `tell me about ${topic}.` : `Tell me about ${topic}.`);
+  if (x.f.ok === undefined) return kind === "terse" ? `thanks for coming in. ${q}` : `Thank you for making the time. ${q}`;
+  if (x.f.ok) return kind === "terse" ? `ok. ${q}` : `Understood. ${q}`;
+  return kind === "terse" ? `that's not what I asked. moving on. ${q}` : `I was hoping for a more direct answer, but let's move on. ${q}`;
+}
+
+/** After answering a question of yours in a meeting, they come back to their own. */
+function meetingBack(v: string, x: Ctx): string {
+  const kind = TERSE.has(v) ? "terse" : "formal";
+  const topic = String(x.f.back ?? "traction");
+  const q = MEET_Q[kind][topic] ?? (kind === "terse" ? `tell me about ${topic}.` : `Tell me about ${topic}.`);
+  return kind === "terse" ? `back to my question. ${q}` : `To come back to my question. ${q}`;
+}
+
+const SAME_ANSWER = new Set<Intent>([
+  "cus_not_now", "cus_no_change", "cus_not_fit", "inv_soft_pass", "inv_keep_posted", "inv_no_change", "inv_post_meeting_pass",
+  "inv_dd_not_yet", "can_lukewarm", "can_decline_low", "can_decline_runway",
+]);
+
+/**
+ * The second time someone reaches the same decision in one conversation, they say it briefly, and
+ * not in the same words as the time before.
+ */
+function sameAgain(v: string, spec: ReplySpec, normal: string): string {
+  const terse = TERSE.has(v);
+  const odd = Number(spec.facts.again) % 2 === 1;
+  const say = (a: string, b: string) => (odd ? a : b);
+  if (spec.intent.endsWith("_question")) {
+    const about = String(spec.facts.about || "that");
+    return terse ? say(`still need an answer on ${about}.`, `you haven't told me about ${about}.`) : say(`I still need an answer about ${about}.`, `You have not told me about ${about} yet.`);
+  }
+  if (spec.intent.endsWith("_ack") || spec.intent === "any_call_ok") return terse ? say("yep.", "noted.") : say("Okay.", "Understood.");
+  if (spec.intent === "cus_need_quote") return say("Put the price in a quote and I will look at it.", "I can only react to a written quote.");
+  if (spec.intent === "inv_need_metrics") return terse ? say("send the numbers. then we talk.", "numbers first.") : say("I would need the numbers in front of me first.", "Send the snapshot and we can talk.");
+  if (SAME_ANSWER.has(spec.intent)) return terse ? say("same answer as before.", "still the same.") : say("My answer is the same for now.", "Nothing has changed in the last minute.");
+  const head = normal.split(/(?<=[.!?])\s+/)[0] ?? normal;
+  return terse ? say(`as I said. ${head}`, `again: ${head}`) : say(`As I said. ${head}`, `Once more: ${head}`);
+}
+
 function introNo(x: Ctx, notYet: string, spent: string, pointless: string): string {
   return x.reasons.includes("favors_spent") ? spent : x.reasons.includes("no_point") ? pointless : notYet;
 }
@@ -520,7 +600,7 @@ const GREETING: Record<string, (founder: string) => string> = {
 const SIGNOFF: Record<string, string> = { margo: "— M", tessa: "T" };
 
 /** Deterministic text for a decision, in the voice this person writes in. */
-export function scriptedReply(s: GameState, charId: string, spec: ReplySpec, plain = false): string {
+export function scriptedReply(s: GameState, charId: string, spec: ReplySpec, plain = false, spoken = false): string {
   const p = PROFILE_BY_ID[charId]!;
   const v = p.voiceId;
   const founder = s.founder.trim().split(/\s+/)[0] || "there";
@@ -532,10 +612,26 @@ export function scriptedReply(s: GameState, charId: string, spec: ReplySpec, pla
     f: spec.facts, reasons: spec.reasons, founder, company: s.company, org: p.org, own: p.id === v,
     n: (k) => Number(spec.facts[k] ?? 0), why: "",
   };
-  x.why = spec.reasons.map((r) => (neutralReasons?.[r] ?? reasonTable?.[r])?.(x)).filter(Boolean).join(" ");
+  // "it needs too much fixing" assumes there is something to try; early on there is not
+  const early = p.type === "customer" && s.productQ < 0.2;
+  x.why = spec.reasons
+    .map((r) => (r === "product_immature" && early ? "There is not enough of it yet for me to try." : (neutralReasons?.[r] ?? reasonTable?.[r])?.(x)))
+    .filter(Boolean).join(" ");
 
   let body: string;
-  if (spec.intent === "cus_question") {
+  if (spec.intent === "any_call_hello") {
+    body = (CALL_HELLO[v] ?? ((y: Ctx) => `Hi ${y.founder}. Go ahead.`))(x);
+  } else if (spec.intent === "inv_meet_q") {
+    body = meetingQuestion(v, x);
+  } else if (spec.intent === "any_call_answer") {
+    body = spec.facts.back ? meetingBack(v, x) : ""; // the answer itself is what they know; see discover.ts
+  } else if (spec.intent === "any_call_ok") {
+    body = TERSE.has(v) ? "ok." : "Of course.";
+  } else if (spoken && spec.intent === "inv_no_change") {
+    body = TERSE.has(v) ? "nothing's changed since last time. come back when it has." : "I don't see a material change since we last spoke. Come back when the numbers have moved.";
+  } else if (spoken && spec.intent === "any_confused") {
+    body = TERSE.has(v) ? "what? talk to me like a person." : "Sorry, what? That did not sound like it was meant for me.";
+  } else if (spec.intent === "cus_question") {
     const topic = String(spec.facts.topic || "price");
     const q = (custom ? undefined : CUS_QUESTION[v]?.[topic]) ?? CUS_QUESTION_GENERIC[topic] ?? "Tell me more.";
     body = spec.facts.priceOk && topic !== "price" ? `${PRICE_OK[v] ?? "The price is fine."} ${q}` : q;
@@ -547,6 +643,8 @@ export function scriptedReply(s: GameState, charId: string, spec: ReplySpec, pla
   if (spec.reasons.includes("caught_lie") && p.type !== "investor" && LIE_LINE[v]) {
     body += `\n\n${(custom ? NEUTRAL_LIE[v] : undefined) ?? LIE_LINE[v]}`;
   }
+  if (spoken && spec.facts.again) body = sameAgain(v, spec, body);
+  if (spoken) return body.replace(/\s+$/, "").replace(/\n+/g, " "); // no greeting and no sign-off on a call
   const greet = (GREETING[v] ?? ((f: string) => `Hi ${f},\n\n`))(founder);
   const sign = v === "margo" ? `\u2014 ${p.first[0]}` : v === "tessa" ? p.first[0]! : p.signoff;
   return `${greet}${body.replace(/\s+$/, "")}\n\n${sign}`.replace(/ +\n/g, "\n");

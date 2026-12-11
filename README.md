@@ -2,8 +2,9 @@
 
 An open-ended, single-player startup founder game. You type your own idea; Claude turns it into a
 market (who buys, what they need, who invests, who you could hire), and every person in the world is
-generated from that. You choose how you start, write real emails, get introductions, decide what to
-build and who to hire. There is no finish line: the company lasts as long as the money does.
+generated from that. You choose how you start, write real emails, call people and hold investor
+meetings live, get introductions, decide what to build and who to hire. There is no finish line: the
+company lasts as long as the money does.
 
 This is a prototype for trying the idea out. The simulation under it is small.
 
@@ -11,14 +12,17 @@ This is a prototype for trying the idea out. The simulation under it is small.
 
 ```
 npm install
-npm test          # rules, red-team, world, start, open-ended and save tests
+npm test          # rules, red-team, world, start, open-ended, save and call tests
 npm run sim       # balance report: node --import tsx test/sim.ts [runs] [bots] [start] [builtin|custom]
 node --import tsx test/long.ts careful side   # what two years look like
+node --import tsx test/callfuzz.ts 60         # calls under random use: crashes, repeats, bad text
+node --import tsx test/caller.ts 60 side      # what calls are worth: the careful bot with and without them
 npm run build     # writes dist/index.html, one self-contained page
 ```
 
 `dist/index.html` opens straight from disk. Published as a Claude artifact it can ask Claude to make
-a world from an idea, read emails and word replies (the `sample` capability). Without Claude only the
+a world from an idea, read emails and spoken lines, word replies and voice the people on a call (the
+`sample` capability). Without Claude only the
 built-in example world can be played (a restaurant bookkeeping startup, ten of whose people are
 hand-written), on the pattern reader and scripted replies, with the same rules.
 
@@ -56,6 +60,36 @@ Fixed (the same in every world):
   looking after more than 15 customers per person loses them.
 - Nobody leads a round for a founder who still has another job.
 
+## Calls
+
+Anyone who has written back can be called, for one block; investors only once you have met them, or
+on the day of a meeting, which you can then hold live. A call is up to six things you say, one call
+per person per day, and they answer at once.
+
+- **A question about their side of it is answered and decides nothing** (`isListening` in
+  `engine.ts`, the `any_call_answer` intent in `rules.ts`). What they say is in `src/discover.ts`:
+  true statements about hidden state, in the first person. What a customer could pay (as a range),
+  what worries them, what they would need, how a pilot is going and what its end will turn on,
+  whether they will stay; an investor's revenue bar and check size; a candidate's ask, the runway
+  they need, any deadline; and whether any of them would introduce you, and to whom. A test checks
+  each of these against what the rules then do.
+- **Anything else is decided by the same rules as an email**, without the wait and without the
+  between-emails penalties. A spoken line is judged as speech: short is fine, and there is no score
+  for personal touches, since you are already talking to them (`textBonus(r, spoken)`).
+- **Nobody recites.** The same decision reached twice in one call is said briefly the second time,
+  and never in the words used the time before.
+- **A live meeting** is three questions from the investor (`meetingAgenda`), scored on whether you
+  answered and how clearly, capped like all wording at 0.10, and the verdict comes before you hang
+  up. A lead investor's verdict still rests on the numbers alone. You can ask them things too; that
+  does not use up one of their questions. A meeting you do not join is held without you, as before.
+- **Claude voices the call** (`callPrompt`, `checkSpoken`): the decision is fixed before the model
+  sees anything; a line is used only if it keeps the figures that matter, adds none, and promises
+  nothing the decision did not. Otherwise the scripted line is spoken instead.
+
+With the careful bot, calling closes the round about four days sooner (median day 36 against 40 from
+a side project, 56 against 60 from savings) and costs a few points of product, since a call is a
+block not spent building (`test/caller.ts`, 60 seeds).
+
 ## How it is put together
 
 | File | Job |
@@ -67,16 +101,18 @@ Fixed (the same in every world):
 | `src/legacy2.ts` | The previous version's generator, kept only to open saves made by that version |
 | `src/product.ts` | What can be built and what it costs |
 | `src/reader.ts` | Pattern reader, injection patterns, claim extraction, `sanitizeReading` |
-| `src/rules.ts` | Every decision. No model calls |
-| `src/engine.ts` | State transitions: starts, send, end day, build, inbound, renewals, milestones, cards |
+| `src/rules.ts` | Every decision, written and spoken. No model calls |
+| `src/discover.ts` | What each person will truthfully say about their own position when asked on a call |
+| `src/engine.ts` | State transitions: starts, send, calls, end day, build, inbound, renewals, milestones, cards |
 | `src/writer.ts` | Scripted replies per voice and decision, with market-neutral lines for custom worlds |
-| `src/llm.ts` | Market, reader and writer prompts, and the checks on what comes back |
+| `src/llm.ts` | Market, reader, writer and call-voice prompts, and the checks on what comes back |
 | `src/app.ts` | The desk: start sheet, inbox, people, product |
 | `test/bots.ts`, `test/sim.ts`, `test/long.ts` | Bot players, the balance report, two-year runs |
+| `test/callfuzz.ts`, `test/caller.ts` | Calls under random use; the careful bot with and without the phone |
 | `test/standin.ts` | A stand-in for Claude's market answer (a dental-clinic startup) |
 
-The model reads (email to labels), writes (decision to prose) and describes a market (idea to words
-in slots). It never decides. Wording moves a score by at most 0.10; a lead investor's verdict uses
+The model reads (email or spoken line to labels), writes and speaks (decision to prose) and describes
+a market (idea to words in slots). It never decides. Wording moves a score by at most 0.10; a lead investor's verdict uses
 numbers only; money moves only through attachments and cards; claims are checked against the books;
 text aimed at the game costs trust.
 
@@ -96,9 +132,12 @@ Two-year runs (`test/long.ts`, careful bot, team of two): revenue reaches about 
 company holds about 68 customers, churning the rest, because two people cannot look after more.
 
 Known weak points: attentive play is still too safe (careful bots never go broke); after the seed
-round there is nothing new to do with the money except hire; it is still mostly typing.
+round there is nothing new to do with the money except hire; it is still all typing. Without Claude,
+a question on a call is only recognised when it touches something the person has a position on.
+Claude building a market from a real idea, reading spoken lines and voicing calls has only been run
+against stand-ins, never against the live service.
 
 ## Not built yet
 
-Live calls, delegation to hires, people written one by one by Claude, rivals and news, later funding
-rounds, products that are not monthly software for businesses.
+Voice (calls are typed), delegation to hires, people written one by one by Claude, rivals and news,
+later funding rounds, products that are not monthly software for businesses.

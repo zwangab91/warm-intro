@@ -3,12 +3,14 @@
 // clicks into engine calls. Text from players and from Claude is always set with textContent.
 
 import { ORDER, PROFILE_BY_ID, PROFILES, type CharacterProfile } from "./characters.ts";
+import { known } from "./discover.ts";
 import {
-  acceptCard, buildPoints, counterCard, declineCard, endDay, FULL_TIME_BURN, introTargets, metricsSnapshot, migrateV2, newGame, openRole,
+  acceptCard, buildPoints, CALL_LINES, callDecide, callDeliver, callTurns, canCall, counterCard, declineCard, endCall, endDay, FULL_TIME_BURN,
+  introTargets, metricsSnapshot, migrateV2, newGame, openRole,
   pathsTo, processEmail, prospect, quitJob, quitRun, rapportPips, readContext, replyEventFor, restoreWorld, ROLE_LABEL, SEARCH_SIZE,
-  sendEmail, setBuilding, setReplyText, markRead, STARTS, unreadCount, type NewGameOptions,
+  sendEmail, setBuilding, setReplyText, markRead, startCall, STARTS, unreadCount, type NewGameOptions,
 } from "./engine.ts";
-import { buildMarket, classifyError, llmRead, llmWrite, type SampleFn } from "./llm.ts";
+import { buildMarket, classifyError, llmRead, llmSpeak, llmWrite, type SampleFn } from "./llm.ts";
 import { marketOf } from "./market.ts";
 import { feat } from "./product.ts";
 import { MAX_EMAIL_CHARS, scriptedRead } from "./reader.ts";
@@ -54,6 +56,7 @@ interface Ui {
   worldNote: string;
   seenRound: boolean; // the "round closed" sheet has been shown for this run
   jobArmed: boolean;
+  callBusy: boolean; // the person on the call is answering
 }
 
 interface Earlier { when: string; G: GameState }
@@ -611,12 +614,13 @@ function coachBlock(m: Message): HTMLElement | null {
   if (!ui.coach || !m.reading) return null;
   const r = m.reading;
   const box = h("div", { class: "coach" },
-    h("div", { class: "coach-h" }, r.source === "claude" ? "How it read (Claude)" : "How it read (pattern reader)"),
+    h("div", { class: "coach-h" }, m.live ? (r.source === "claude" ? "How it was heard (Claude)" : "How it was heard (pattern reader)") : r.source === "claude" ? "How it read (Claude)" : "How it read (pattern reader)"),
     h("div", { class: "coach-r" },
-      h("span", null, "Personal ", pips(r.personalization, 3, "Personal touch")),
+      // a spoken line is not judged on whether it was written for this person: you are already talking to them
+      m.live ? null : h("span", null, "Personal ", pips(r.personalization, 3, "Personal touch")),
       h("span", null, "Clear ", pips(r.clarity, 3, "Clarity")),
       h("span", null, `Tone: ${r.tone}`),
-      h("span", null, `Read as ${ASK_LABEL[r.ask] ?? "a general note"}`),
+      h("span", null, m.live && m.notes?.some((n) => n.includes("answered your question")) ? "Heard as a question" : `Read as ${ASK_LABEL[r.ask] ?? "a general note"}`),
     ),
   );
   if (m.notes?.length) box.append(h("ul", null, ...m.notes.map((n) => h("li", null, n))));
@@ -628,10 +632,10 @@ function messageView(m: Message, p: CharacterProfile): HTMLElement {
   if (m.from === "system") return h("div", { class: "sys" }, `Day ${m.day} · ${m.body}`);
   const mine = m.from === "player";
   const card = m.cardId ? G.cards[m.cardId] : undefined;
-  return h("article", { class: `msg ${mine ? "mine" : "theirs"}` },
+  return h("article", { class: `msg ${mine ? "mine" : "theirs"}${m.live ? " live" : ""}` },
     h("header", null,
       h("b", null, mine ? G.founder : p.name),
-      h("span", null, `Day ${m.day}${m.pending ? " · being read…" : ""}${!mine && m.meta?.rewritten ? " · worded by Claude" : ""}`),
+      h("span", null, `Day ${m.day}${m.live ? " · on the call" : ""}${m.pending ? (m.live ? " · listening…" : " · being read…") : ""}${!mine && m.meta?.rewritten ? (m.live ? " · voiced by Claude" : " · worded by Claude") : ""}`),
     ),
     h("div", { class: "body" }, m.body),
     m.attachment && attachmentChip(m.attachment),
@@ -646,7 +650,7 @@ function helpCard(): HTMLElement {
   const have = G.selfServeMrr > 0 ? "A dozen small customers already pay for it." : G.productQ < 0.15 ? "Nothing is built yet." : "There is a rough first version and no customers.";
   if (ui.help === 1) {
     return h("section", { class: "help brief" },
-      h("p", null, h("b", null, `${what} `), `${have} There is no finish line: the company lasts as long as the money does, and what you make of it is up to you. ${inboxIds().length} people have written to you; ${PROFILES.length - inboxIds().length} others have never heard of you, and you can always find more. `,
+      h("p", null, h("b", null, `${what} `), `${have} There is no finish line: the company lasts as long as the money does, and what you make of it is up to you. ${inboxIds().length} people have written to you, and anyone who has written to you can be called: they answer at once. ${PROFILES.length - inboxIds().length} others have never heard of you, and you can always find more. `,
         h("button", { class: "link", type: "button", onclick: () => { ui.help = 2; save(); drawThread(); $("msgs").scrollTop = 0; } }, "How to play"),
         " ",
         h("button", { class: "link", type: "button", onclick: () => { ui.help = 0; save(); drawThread(); } }, "Hide")),
@@ -660,6 +664,7 @@ function helpCard(): HTMLElement {
       h("li", null, `Your day has ${G.blocksBase} blocks. An email, a meeting or a search for new people takes one. Whatever you leave unspent goes into building the product. End the day when you are done; replies come on later days.`),
       h("li", null, `People: the Inbox holds the people you are talking to. Everyone else is under People, where you can search, read profiles to judge who is worth your time, and look for people nobody has shown you yet, in any city. You sell to ${m.buyers} of three sizes: ${m.small.label.toLowerCase()}, ${m.mid.label.toLowerCase()} and ${m.large.label.toLowerCase()}.`),
       h("li", null, "Strangers skip about half of the email they get. Someone who trusts you can introduce you, and then the other person writes to you first. Ask from the compose box of the person you know."),
+      h("li", null, `Calls: anyone who has written back can be called, for one block. They answer at once, for up to ${CALL_LINES} things you say. A question about their side of it gets a true answer and decides nothing: what they could pay, what worries them, what they would need, how a pilot is going, whether they would introduce you. Anything else you say is weighed by the same rules as an email. Investors take calls only from founders they have met; on the day of a meeting you can join it and hold it live.`),
       h("li", null, "Product: customers want specific things. Choose what to build under Product. If you tell a customer the product does something it does not, their pilot will show it."),
       h("li", null, `Customers decide again every month. A weak product, a missing feature they need, or a team looking after more than about ${sel.CUSTOMERS_PER_PERSON} customers per person loses them.`),
       h("li", null, "Prices, job offers and your numbers only count as attachments. An attachment can go out without a note. Words alone never move money, and investors check your numbers."),
@@ -675,6 +680,8 @@ function drawThread(): void {
   const st = stageLabel(c);
   const t = G.threads[id]!;
   const conn = connection(id);
+  const cc = canCall(G, id);
+  const onCall = G.call?.charId === id;
   $("head").replaceChildren(
     h("button", { class: "btn back", type: "button", onclick: () => { ui.view = "list"; drawAll(); } }, "Back"),
     h("div", { class: "head-main" },
@@ -684,6 +691,10 @@ function drawThread(): void {
     h("div", { class: "head-side" },
       h("span", { class: `pill ${st.tone}` }, st.text),
       c.contacted && h("span", { class: "rapport" }, "Rapport ", pips(rapportPips(c), 5, "Rapport")),
+      G.status === "playing" && (onCall
+        ? h("button", { class: "btn small", type: "button", onclick: () => hangUp() }, "Hang up")
+        : h("button", { class: `btn small${cc.ok && cc.meeting ? " primary" : ""}${cc.ok ? "" : " cannot"}`, type: "button", title: cc.ok ? "" : cc.error, onclick: () => call(id) },
+          cc.ok && cc.meeting ? "Join the meeting" : "Call")),
     ),
   );
   const msgs = $("msgs");
@@ -699,7 +710,17 @@ function drawThread(): void {
   ));
   if (!t.length) kids.push(h("p", { class: "empty" }, `You have not written to ${p.first} yet.`));
   for (const m of t) kids.push(messageView(m, p));
-  if (ui.coach && c.pending && waitingOnYou(id)) {
+  if (onCall) {
+    const left = CALL_LINES - G.call!.said;
+    kids.push(h("p", { class: "nudge oncall", role: "status" },
+      ui.callBusy ? `${p.first} is answering…`
+        : G.call!.meeting ? `You are in the meeting. ${p.first} asks; you answer. You can ask ${p.first} things too, ${left} more ${left === 1 ? "line" : "lines"} in all. ${p.first} will tell you where you stand at the end.`
+          : `You are on a call with ${p.first}. ${left} more ${left === 1 ? "thing" : "things"} you can say. Asking costs nothing: what they tell you about their own side is true, and nothing is decided until you pitch, answer or attach something.`));
+  } else if (cc.ok && cc.meeting) {
+    kids.push(h("p", { class: "nudge" }, `Your meeting with ${p.first} is today. `,
+      h("button", { class: "link", type: "button", onclick: () => call(id) }, "Join it"),
+      " to hold it live, or end the day and it happens without you typing a word."));
+  } else if (ui.coach && c.pending && waitingOnYou(id)) {
     kids.push(h("p", { class: "nudge" }, c.pending === "metrics" ? `${p.first} is waiting for a metrics snapshot.` : `${p.first} is waiting to hear about ${topicLabel(c.pending)}.`));
   }
   msgs.replaceChildren(...kids);
@@ -748,10 +769,16 @@ function drawCompose(): void {
   const p = PROFILE_BY_ID[id]!;
   const c = G.chars[id]!;
   const box = $("compose");
+  const onCall = G.call?.charId === id;
   const ta = h("textarea", {
-    id: "draft", rows: 3, maxlength: MAX_EMAIL_CHARS, placeholder: `Write to ${p.first}…`, "aria-label": `Email to ${p.name}`,
+    id: "draft", rows: onCall ? 2 : 3, maxlength: MAX_EMAIL_CHARS, placeholder: onCall ? `Say something to ${p.first}…` : `Write to ${p.first}…`,
+    "aria-label": onCall ? `What you say to ${p.name}` : `Email to ${p.name}`,
     oninput: (e: Event) => { ui.drafts[id] = (e.target as HTMLTextAreaElement).value; grow(e.target as HTMLTextAreaElement); drawComposeState(); },
-    onkeydown: (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); } },
+    onkeydown: (e: KeyboardEvent) => {
+      // on a call, Enter says it; in an email, Enter is a new line
+      const go = e.key === "Enter" && (e.metaKey || e.ctrlKey || (G.call?.charId === id && !e.shiftKey && !e.isComposing));
+      if (go) { e.preventDefault(); void send(); }
+    },
   });
   ta.value = ui.drafts[id] ?? "";
 
@@ -810,20 +837,101 @@ function drawComposeState(): void {
   box.classList.toggle("off", over || hired);
   const hasText = !!(ui.drafts[id] ?? "").trim();
   const { att } = attachmentFor(id);
+  const onCall = G.call?.charId === id;
   let msg = G.focus === 1 ? "1 block left today" : `${G.focus} blocks left today`;
   if (!hasText && att) msg += ". It will go out with a one-line note.";
   if (hired) msg = `${p.first} works with you now.`;
   else if (over) msg = "This run is over.";
+  else if (onCall) msg = ui.callBusy ? `${p.first} is answering…` : `On the call. Enter says it. Prices, offers and numbers still count only as attachments.`;
   else if (G.focus <= 0) msg = "No time left today. End the day to get more.";
   hint.textContent = msg;
-  btn.disabled = over || hired || G.focus <= 0 || (!hasText && !att);
-  btn.textContent = att?.kind === "intro" ? "Ask" : "Send";
+  btn.disabled = over || hired || (onCall ? ui.callBusy : G.focus <= 0) || (!hasText && !att);
+  btn.textContent = onCall ? "Say" : att?.kind === "intro" ? "Ask" : "Send";
   const oh = document.getElementById("offerhint");
   if (oh && c.type === "candidate") {
     let salary = parseFloat((ui.salary[id] ?? "").replace(/[^0-9.]/g, ""));
     if (salary && (salary < 1000 || /k/i.test(ui.salary[id] ?? ""))) salary *= 1000;
     oh.textContent = salary ? `Runway with ${p.first} on payroll: ${sel.runwayMonths(G, (salary / 12) * sel.HIRE_OVERHEAD).toFixed(1)} months` : "";
   }
+}
+
+/** Start a call, or join today's meeting. If they cannot be called, say why. */
+function call(id: string): void {
+  const check = canCall(G, id);
+  if (!check.ok) return flash(check.error);
+  const res = startCall(G, id);
+  if (!res.ok) return flash(res.error);
+  ui.status = "";
+  ui.callBusy = false;
+  ui.fresh = ui.fresh.filter((x) => x !== id);
+  composeFor = "";
+  save();
+  drawAll();
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+  (document.getElementById("draft") as HTMLTextAreaElement | null)?.focus();
+}
+
+function hangUp(): void {
+  endCall(G);
+  ui.callBusy = false;
+  composeFor = "";
+  save();
+  drawAll();
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+}
+
+/** Say one thing on the call that is open: it is read, the rules decide, and the person answers at once. */
+async function say(id: string, typed: string, att: Attachment | undefined): Promise<void> {
+  const ctx = readContext(G, id);
+  const res = sendEmail(G, id, typed, att, true);
+  if (!res.ok) return flash(res.error);
+  const body = G.threads[id]!.find((m) => m.id === res.messageId)!.body;
+  ui.drafts[id] = "";
+  ui.quote[id] = "";
+  ui.salary[id] = "";
+  ui.equity[id] = "";
+  ui.metrics[id] = false;
+  ui.intro[id] = "";
+  ui.status = "";
+  ui.callBusy = true;
+  composeFor = "";
+  const gen = runGen;
+  const still = () => gen === runGen && G.call?.charId === id;
+  const job = (async () => {
+    let reading: EmailReading = scriptedRead(body, ctx);
+    if (usingClaude()) {
+      try {
+        reading = await llmRead(sample!, body, ctx, id);
+      } catch (e) {
+        llmFailed(e);
+      }
+    }
+    if (!still()) return;
+    const turns = callTurns(G);
+    const d = callDecide(G, res.messageId, reading);
+    let text: string | null = null;
+    if (d && usingClaude()) {
+      try {
+        text = await llmSpeak(sample!, id, d.decision, known(G, id).map((k) => k.say), turns, body, firstName(), G.company, marketOf(G).oneLiner, d.intent);
+      } catch (e) {
+        llmFailed(e);
+      }
+    }
+    if (still()) callDeliver(G, text ?? undefined);
+  })();
+  void track(job.catch(() => {}));
+  save();
+  drawAll();
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+  (document.getElementById("draft") as HTMLTextAreaElement | null)?.focus();
+  await job.catch(() => {});
+  if (gen !== runGen) return;
+  ui.callBusy = false;
+  composeFor = "";
+  save();
+  drawAll();
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+  (document.getElementById("draft") as HTMLTextAreaElement | null)?.focus();
 }
 
 async function send(): Promise<void> {
@@ -833,6 +941,10 @@ async function send(): Promise<void> {
   const { att, error } = attachmentFor(id);
   if (error) return flash(error);
   if (!typed && !att) return;
+  if (G.call?.charId === id) {
+    if (!ui.callBusy) await say(id, typed, att);
+    return;
+  }
   const ctx = readContext(G, id);
   const res = sendEmail(G, id, typed, att);
   if (!res.ok) return flash(res.error);
@@ -1137,7 +1249,7 @@ function drawOverlay(): void {
     const facts = h("dl", { class: "facts" });
     const row = (k: string, v: string, wideRow = false) => facts.append(h("div", { class: wideRow ? "wide" : "" }, h("dt", null, k), h("dd", null, v)));
     row("Days", String(e.day));
-    row("Emails sent", String(G.stats.sent));
+    row("Emails and things said", String(G.stats.sent));
     row("Monthly revenue", money(e.mrr));
     row("Customers", String(e.customers));
     row("Team", e.team.length ? `You, ${e.team.join(", ")}` : "Just you", true);
@@ -1202,7 +1314,7 @@ function freshUi(): Partial<Ui> {
   return {
     sel: "", tab: "inbox", view: "list", drafts: {}, quote: {}, salary: {}, equity: {}, metrics: {}, intro: {}, query: "", ptype: "all",
     find: { type: "customer", sub: "", city: "" }, fresh: [], confirm: null, counter: null, company: false,
-    starting: false, world: "", worldNote: "", seenRound: false, jobArmed: false,
+    starting: false, world: "", worldNote: "", seenRound: false, jobArmed: false, callBusy: false,
   };
 }
 
@@ -1272,6 +1384,12 @@ export function start(data: { G?: GameState; ui?: Partial<Ui> }): void {
   if (saved) {
     G = saved.G;
     restoreWorld(G);
+    if (G.call) {
+      // the page was closed in the middle of a call: whatever was left hanging is heard and answered plainly
+      const left = G.threads[G.call.charId]?.find((m) => m.pending && m.live);
+      if (left) callDecide(G, left.id, scriptedRead(left.body, readContext(G, G.call.charId)));
+      if (left || G.call.waiting.length) callDeliver(G);
+    }
     const keep = saved.ui as Partial<Ui>;
     for (const k of ["sel", "tab", "coach", "mode", "help", "seenRound"] as const) if (keep[k] !== undefined) (ui as unknown as Record<string, unknown>)[k] = keep[k];
     if (![0, 1, 2].includes(ui.help as number)) ui.help = 0;

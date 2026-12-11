@@ -220,6 +220,19 @@ const clean = (x: unknown, max: number): string => {
 };
 /** A name as it may appear in a prompt: letters, digits and a little punctuation. */
 export const plainName = (x: string, max: number): string => x.replace(/[^\p{L}\p{N} .&'’-]/gu, "").replace(/\s+/g, " ").trim().slice(0, max);
+/** A short label: when the text is too long it is cut at a joining word or a word boundary, never mid-word. */
+const label = (x: unknown, max: number): string => {
+  const full = clean(x, 80);
+  if (full.length <= max) return full;
+  const head = full.split(/\s*(?:,|\/|&|\band\b|\bor\b)\s*/i)[0]!.trim();
+  if (head.length >= 3 && head.length <= max) return head;
+  const cut = full.slice(0, max + 1);
+  const at = cut.lastIndexOf(" ");
+  return (at >= 3 ? cut.slice(0, at) : full.slice(0, max)).replace(/[\s,;:&/-]+$/, "");
+};
+/** "a small bakery": descriptions read as "Runs X, <what> in <city>", so they need an article. */
+const withArticle = (what: string): string =>
+  !what || /^(?:an?|the|one|two|three|several)\s/i.test(what) ? what : `${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
 const list = (x: unknown, max: number, n: number): string[] =>
   Array.isArray(x) ? x.map((v) => clean(v, max)).filter(Boolean).slice(0, n) : [];
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === "object" ? (x as Record<string, unknown>) : {});
@@ -259,13 +272,13 @@ export function sanitizeMarket(raw: unknown, idea: string, company = ""): Market
     const suffixes = list(o.suffixes, 24, 6);
     const unit = clean(o.unit, 24) || base.unit;
     return {
-      label: clean(o.label, 26) || base.label, roles: roles.length >= 2 ? roles : base.roles, orgs: [],
+      label: label(o.label, 26) || base.label, roles: roles.length >= 2 ? roles : base.roles, orgs: [],
       suffixes: suffixes.length >= 2 ? suffixes : base.suffixes, unit, lead: base.lead,
     };
   };
   const small = obj(r.small);
   const kinds: [string, string, string][] = (Array.isArray(small.kinds) ? small.kinds : [])
-    .map((k) => obj(k)).map((k) => [clean(k.suffix, 24), clean(k.what, 70), ""] as [string, string, string])
+    .map((k) => obj(k)).map((k) => [clean(k.suffix, 24), withArticle(clean(k.what, 70).replace(/[.]$/, "")), ""] as [string, string, string])
     .filter((k) => k[0] && k[1]).map((k) => [k[0], k[1], hooksOf(k[1])[0] ?? k[0].toLowerCase()] as [string, string, string]).slice(0, 10);
   const sroles = list(small.roles, 40, 4);
   const hints = { ...g.hints };
@@ -295,7 +308,7 @@ export function sanitizeMarket(raw: unknown, idea: string, company = ""): Market
   return {
     id: "custom", idea: idea.replace(/\s+/g, " ").trim().slice(0, 400),
     oneLiner: line || g.oneLiner, buyers: clean(r.buyers, 34).toLowerCase() || g.buyers,
-    small: { label: clean(small.label, 26) || g.small.label, roles: sroles.length >= 2 ? sroles : g.small.roles, orgs: [], kinds: kinds.length >= 3 ? kinds : g.small.kinds },
+    small: { label: label(small.label, 26) || g.small.label, roles: sroles.length >= 2 ? sroles : g.small.roles, orgs: [], kinds: kinds.length >= 3 ? kinds : g.small.kinds },
     mid: seg(r.mid, g.mid), large: seg(r.large, g.large),
     pains: { small: pains(p.small, g.pains.small), mid: pains(p.mid, g.pains.mid), large: pains(p.large, g.pains.large) },
     fitLabels: g.fitLabels, hints, tools: tools.length ? tools : g.tools, features,

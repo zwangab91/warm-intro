@@ -10,9 +10,19 @@ import { clamp, hashNoise, roundTo } from "./rng.ts";
 import { CONCERN_FEATURE } from "./world.ts";
 import * as sel from "./selectors.ts";
 import type {
-  Attachment, CandidateState, CharState, Claim, CustomerState, EmailReading, Facts, GameState,
+  Attachment, CallState, CandidateState, CharState, Claim, CustomerState, EmailReading, Facts, GameState,
   InvestorState, Reason, ReplySpec, SafeCard, TermSheetCard, Topic,
 } from "./types.ts";
+
+/** How a line reaches someone. On a call they hear every line, and goodwill is earned once per call. */
+export interface DecideOpts {
+  /**
+   * Said on a call. `first` is true for the first line of the call; `meeting` is the investor meeting
+   * being held, if any; `question` is true when the line asks the other person something about their
+   * own position, which gets an answer and decides nothing.
+   */
+  live?: { first: boolean; meeting?: CallState; question?: boolean };
+}
 
 export const CFG = {
   PART_TIME: 0.06, // what a day job costs you with any investor
@@ -42,7 +52,7 @@ export interface Outcome {
 
 const TOPIC_LABEL: Record<Topic | "metrics", string> = {
   price: "price", proof: "proof that it works", integration: "integrations", onboarding: "setup time",
-  security: "security", accuracy: "accuracy and the audit trail", runway: "runway", equity: "equity",
+  security: "security", accuracy: "how you catch its mistakes", runway: "runway", equity: "equity",
   salary: "pay", mission: "who this is for", tech: "the technical work", valuation: "valuation",
   traction: "your numbers", team: "the team", timeline: "timing", product: "what the product does",
   round: "who else is in the round", metrics: "a metrics snapshot",
@@ -52,9 +62,10 @@ export function topicLabel(t: Topic | "metrics"): string {
 }
 
 /** How much the writing itself can move a decision. Bounded on both sides. */
-export function textBonus(r: EmailReading): number {
+export function textBonus(r: EmailReading, spoken = false): number {
   const toneAdj = { warm: 0.02, neutral: 0, pushy: -0.04, hostile: -0.1 }[r.tone];
-  const raw = 0.035 * (r.personalization - 1.5) + 0.025 * (r.clarity - 1.5) + toneAdj;
+  // An email is judged on whether it was written for this person. On a call you are already talking to them.
+  const raw = (spoken ? 0 : 0.035 * (r.personalization - 1.5)) + 0.025 * (r.clarity - 1.5) + toneAdj;
   return clamp(raw, -CFG.TEXT_CAP, CFG.TEXT_CAP);
 }
 
@@ -128,7 +139,7 @@ function investorReasons(s: GameState, c: InvestorState, perceived: number): Rea
  * The credited MRR at which this investor says yes, holding everything else where it is now.
  * This is the number they quote back to the player, so it has to be the number they act on.
  */
-function mrrNeeded(s: GameState, c: InvestorState): number {
+export function mrrNeeded(s: GameState, c: InvestorState): number {
   const lead = c.lead;
   const rest = investorScore(s, c, 0) + jitter(s, c, lead ? "dd" : "engaged");
   const x = clamp(((lead ? CFG.T_TS : CFG.T_ANGEL) - rest) / CFG.W.traction, lead ? CFG.TS_GATE : 0.3, 1);
@@ -202,7 +213,7 @@ function investorLie(s: GameState, c: InvestorState, out: Outcome): Outcome {
 }
 
 function decideInvestor(
-  s: GameState, c: InvestorState, r: EmailReading, att: Attachment | undefined, out: Outcome,
+  s: GameState, c: InvestorState, r: EmailReading, att: Attachment | undefined, out: Outcome, opts?: DecideOpts,
 ): Outcome {
   const name = first(c);
   if (c.stage === "passed") {
@@ -228,8 +239,10 @@ function decideInvestor(
     }
   }
 
+  if (opts?.live?.meeting?.meeting) return meetingTurn(s, c, r, att, out, opts.live.meeting);
+
   const perceived = perceivedMrr(s, c);
-  const bonus = textBonus(r);
+  const bonus = textBonus(r, !!opts?.live);
   const answered =
     c.pending !== null &&
     (c.pending === "metrics"
@@ -243,10 +256,13 @@ function decideInvestor(
     case "cold":
     case "engaged": {
       if (c.softPass && !answered && !sel.investorProgress(s, c.softPass, c.id)) {
-        c.noChangeCount++;
-        bump(c, -4);
         out.notes.push(`Nothing material has changed since ${name} last looked. Updates land when the numbers have moved.`);
-        if (c.noChangeCount >= 2) return out;
+        if (!opts?.live) {
+          // by email this wears on them, and after a while they stop answering; on a call they just say so
+          c.noChangeCount++;
+          bump(c, -4);
+          if (c.noChangeCount >= 2) return out;
+        }
         out.spec = { intent: "inv_no_change", reasons: ["no_change"], facts: {}, effects: [], delay: delay(s, c, "nc") };
         return out;
       }
@@ -333,10 +349,12 @@ function decideInvestor(
 
     case "diligence": {
       if (c.softPass && !sel.investorProgress(s, c.softPass, c.id)) {
-        c.noChangeCount++;
-        bump(c, -3);
         out.notes.push(`Nothing material has changed since ${name} last looked.`);
-        if (c.noChangeCount >= 2) return out;
+        if (!opts?.live) {
+          c.noChangeCount++;
+          bump(c, -3);
+          if (c.noChangeCount >= 2) return out;
+        }
         out.spec = { intent: "inv_no_change", reasons: ["no_change"], facts: {}, effects: [], delay: delay(s, c, "nc") };
         return out;
       }
@@ -389,10 +407,59 @@ function decideInvestor(
   }
 }
 
-/** Runs on the day of a meeting. The answer arrives a day or two later. */
-export function meetingOutcome(s: GameState, c: InvestorState): ReplySpec {
+const REASON_TOPIC: Partial<Record<Reason, Topic>> = {
+  traction_low: "traction", pilots_unproven: "proof", team_thin: "team", thesis_mismatch: "product", part_time: "timeline", competitive: "round",
+};
+
+/** What an investor wants to hear about in a meeting: their own question first, then whatever is holding them back. */
+export function meetingAgenda(s: GameState, c: InvestorState): Topic[] {
+  const topics: Topic[] = [c.question];
+  for (const r of investorReasons(s, c, perceivedMrr(s, c))) {
+    const t = REASON_TOPIC[r];
+    if (t) topics.push(t);
+  }
+  topics.push("traction", "product", "team");
+  return [...new Set(topics)].slice(0, 3);
+}
+
+/**
+ * One answer in a live meeting. The investor asks, the founder answers, and after the last question
+ * the investor says where things stand. How the answers were given moves the result by no more than
+ * any email could; a lead investor's verdict still rests on the numbers alone.
+ */
+function meetingTurn(
+  s: GameState, c: InvestorState, r: EmailReading, att: Attachment | undefined, out: Outcome, m: CallState,
+): Outcome {
+  const name = first(c);
+  const topic = m.agenda[m.asked];
+  if (topic) {
+    // The pattern reader cannot judge relevance, so with it any clear answer counts; a model reading the line can tell.
+    const answered = r.topics.includes(topic) || r.ask === "answer" || att?.kind === "metrics" || (topic === "traction" && r.claims.length > 0) ||
+      (r.source === "scripted" && r.clarity >= 2);
+    // An answer in the room is judged on whether it answered and how clearly, not on flattery.
+    m.bonus += (answered ? 0.02 : -0.02) + [-0.02, -0.005, 0.01, 0.02][clamp(Math.round(r.clarity), 0, 3)]! + (r.tone === "warm" ? 0.005 : r.tone === "pushy" ? -0.03 : 0);
+    out.notes.push(answered ? `You answered ${name}'s question about ${topicLabel(topic)}.` : `${name} asked about ${topicLabel(topic)}. This did not answer it.`);
+    m.asked += 1;
+    const next = m.agenda[m.asked];
+    if (next) {
+      out.spec = {
+        intent: "inv_meet_q", reasons: [], facts: { topic: next, ok: answered ? 1 : 0 },
+        effects: [{ t: "pending", topic: next }], delay: 0,
+      };
+      return out;
+    }
+  }
+  m.meeting = false; // the questions are over; what follows is an ordinary conversation
+  c.pending = null;
+  out.spec = { ...meetingOutcome(s, c, clamp(m.bonus, -CFG.TEXT_CAP, CFG.TEXT_CAP)), delay: 0 };
+  if (out.spec.intent === "inv_post_meeting_pass") out.notes.push(`${name} is not ready. The reasons are in the answer, and the revenue figure is the one ${name} will act on.`);
+  return out;
+}
+
+/** Where an investor lands after a meeting. Live, the answer comes at the end of it; otherwise a day or two later. */
+export function meetingOutcome(s: GameState, c: InvestorState, bonus = 0): ReplySpec {
   const perceived = perceivedMrr(s, c);
-  const S = investorScore(s, c, perceived) + (c.trust >= 55 ? 0.02 : 0) + jitter(s, c, "engaged");
+  const S = investorScore(s, c, perceived) + bonus + (c.trust >= 55 ? 0.02 : 0) + jitter(s, c, "engaged");
   const d = delay(s, c, "after");
   if (c.lead && tsReady(s, c, perceived)) {
     return {
@@ -462,7 +529,7 @@ function customerReasons(s: GameState): Reason[] {
 }
 
 function decideCustomer(
-  s: GameState, c: CustomerState, r: EmailReading, att: Attachment | undefined, out: Outcome,
+  s: GameState, c: CustomerState, r: EmailReading, att: Attachment | undefined, out: Outcome, live = false,
 ): Outcome {
   const name = first(c);
   const ack = (): ReplySpec => ({ intent: "cus_ack", reasons: [], facts: {}, effects: [], delay: delay(s, c, "ack") });
@@ -494,7 +561,7 @@ function decideCustomer(
   }
 
   // cold or interested
-  const bonus = textBonus(r);
+  const bonus = textBonus(r, live);
   const quote = att?.kind === "quote" ? att.monthly : null;
   let priceIntent: "counter" | "too_high" | null = null;
   if (quote !== null) {
@@ -544,7 +611,8 @@ function decideCustomer(
     };
     return out;
   }
-  if (c.softPass && !answered && quote === null && !sel.customerProgress(s, c.softPass)) {
+  // Between emails, writing again with nothing new wears on people. Within one conversation it is just talking.
+  if (!live && c.softPass && !answered && quote === null && !sel.customerProgress(s, c.softPass)) {
     c.noChangeCount++;
     bump(c, -3);
     out.notes.push(`Nothing has changed for ${name} since the last time you wrote.`);
@@ -552,7 +620,7 @@ function decideCustomer(
     out.spec = { intent: "cus_no_change", reasons: ["no_change"], facts: {}, effects: [], delay: delay(s, c, "nc") };
     return out;
   }
-  if (C < CFG.C_SOFT) return out; // no answer
+  if (C < CFG.C_SOFT && !live) return out; // no answer; on a call they say no instead
   if (C < CFG.C_INTEREST) {
     c.softPass = sel.snapshot(s);
     c.noChangeCount = 0;
@@ -746,7 +814,7 @@ function evalOffer(
 }
 
 function decideCandidate(
-  s: GameState, c: CandidateState, r: EmailReading, att: Attachment | undefined, out: Outcome,
+  s: GameState, c: CandidateState, r: EmailReading, att: Attachment | undefined, out: Outcome, live = false,
 ): Outcome {
   const name = first(c);
   if (c.stage === "gone" || c.stage === "declined") {
@@ -754,7 +822,7 @@ function decideCandidate(
     return out;
   }
   if (c.stage === "hired") return out; // they sit ten feet away now
-  const bonus = textBonus(r);
+  const bonus = textBonus(r, live);
   const answered = c.pending !== null && c.pending !== "metrics" && (r.topics.includes(c.pending) || r.ask === "answer");
   if (answered) {
     c.questionAnswered = true;
@@ -776,7 +844,7 @@ function decideCandidate(
     jitter(s, c, "talk") - (c.stage === "cold" && !c.warm ? CFG.COLD : 0);
   const toTalking: ReplySpec["effects"] = c.stage === "cold" ? [{ t: "stage", stage: "talking" }] : [];
   if (interest < 0.4) {
-    if (c.softPass) {
+    if (c.softPass && !live) {
       c.noChangeCount++;
       if (c.noChangeCount >= 2) return out;
     }
@@ -816,7 +884,7 @@ export function unreadOdds(c: CharState): number {
 // Introductions
 
 /** What a relationship has become, on top of plain trust, when someone is asked to lend their name. */
-function standing(c: CharState): number {
+export function standing(c: CharState): number {
   if (c.type === "customer") return c.stage === "signed" ? 25 : c.stage === "pilot" ? 10 : 0;
   if (c.type === "investor") return c.stage === "committed" ? 25 : ["diligence", "partner", "termsheet"].includes(c.stage) ? 10 : 0;
   return c.stage === "hired" ? 30 : 0;
@@ -838,7 +906,7 @@ export function openToIntro(t: CharState): boolean {
   return t.stage === "cold";
 }
 
-function decideIntro(s: GameState, c: CharState, targetId: string, r: EmailReading, out: Outcome): Outcome {
+function decideIntro(s: GameState, c: CharState, targetId: string, r: EmailReading, out: Outcome, live = false): Outcome {
   const name = first(c);
   const t = s.chars[targetId];
   const d = delay(s, c, "intro");
@@ -854,7 +922,7 @@ function decideIntro(s: GameState, c: CharState, targetId: string, r: EmailReadi
     bump(c, -2);
     return no("favors_spent", `${name} has already made ${cap} introductions for you and is done lending their name for now.`);
   }
-  const W = c.trust + standing(c) + 80 * textBonus(r);
+  const W = c.trust + standing(c) + 80 * textBonus(r, live);
   if (!canAskIntro(c) || W < CFG.INTRO_BAR) {
     bump(c, -2);
     return no("no_rapport", `${name} does not know you well enough yet to put their name behind you. That changes once you have done right by them.`);
@@ -888,11 +956,12 @@ function fmtTruth(metric: Claim["metric"], v: number): string {
  * and returns the reply to schedule, if any, plus coach notes for the player.
  */
 export function decide(
-  s: GameState, charId: string, r: EmailReading, att: Attachment | undefined,
+  s: GameState, charId: string, r: EmailReading, att: Attachment | undefined, opts?: DecideOpts,
 ): Outcome {
   const c = s.chars[charId]!;
   const name = first(c);
   const out: Outcome = { spec: null, extra: [], notes: [] };
+  const live = opts?.live;
 
   if (r.tone === "hostile") {
     bump(c, -25);
@@ -930,25 +999,25 @@ export function decide(
     out.notes.push(`${name} asked for space. Writing again this soon makes it worse.`);
     return out;
   }
-  if (c.unanswered >= 4) {
+  if (!live && c.unanswered >= 4) {
     bump(c, -8);
     c.mutedUntil = s.day + 6;
     out.notes.push(`Four emails in a row without a reply. ${name} is annoyed and will go quiet for a while.`);
     out.spec = { intent: "any_annoyed", reasons: ["nagging"], facts: {}, effects: [], delay: 1 };
     return out;
   }
-  if (c.unanswered === 3) {
+  if (!live && c.unanswered === 3) {
     bump(c, -4);
     out.notes.push("Third email in a row without a reply. People notice.");
   }
 
   // A stranger's email is often never opened. A second try gets a second chance; an introduction always gets read.
-  if (c.stage === "cold" && !c.warm && hashNoise(s.seed, `${c.id}:read:${c.unanswered}`) < unreadOdds(c)) {
+  if (!live && c.stage === "cold" && !c.warm && hashNoise(s.seed, `${c.id}:read:${c.unanswered}`) < unreadOdds(c)) {
     out.notes.push(`${name} does not know you, and strangers skip about half the email they get. No reply is coming to this one. An introduction would have been read.`);
     return out;
   }
 
-  const fresh = c.unanswered <= 1; // goodwill is earned once per exchange, not once per email
+  const fresh = live ? live.first : c.unanswered <= 1; // goodwill is earned once per exchange, not once per email or per line
   if (r.tone === "pushy") {
     bump(c, -5);
     out.notes.push(`This came across as pushy.`);
@@ -959,7 +1028,23 @@ export function decide(
   if (r.clarity >= 2 && fresh) bump(c, 1);
   if (r.clarity === 0) bump(c, -1);
 
-  if (att?.kind === "intro") return decideIntro(s, c, att.targetId, r, out);
+  if (live?.question && !att) {
+    // A question on a call is answered, not judged: they say where they stand, and nothing is decided.
+    const m = live.meeting?.meeting ? live.meeting : undefined;
+    const topic = m ? m.agenda[m.asked] : undefined;
+    out.notes.push(live.first
+      ? `${name} answered your question. What people say about their own position on a call is true. Nothing was decided.`
+      : `${name} answered your question. Nothing was decided.`);
+    if (topic) out.notes.push(`${name} still wants an answer about ${topicLabel(topic)}.`);
+    out.spec = { intent: "any_call_answer", reasons: [], facts: topic ? { back: topic } : {}, effects: [], delay: 0 };
+    return out;
+  }
+  if (live && !live.meeting?.meeting && r.ask === "thanks" && !att && r.topics.length === 0 && r.claims.length === 0) {
+    out.spec = { intent: "any_call_ok", reasons: [], facts: {}, effects: [], delay: 0 }; // a thank-you is not a pitch
+    return out;
+  }
+
+  if (att?.kind === "intro") return decideIntro(s, c, att.targetId, r, out, !!live);
 
   // Claims are checked against the real numbers.
   let worst: Claim | null = null;
@@ -995,7 +1080,7 @@ export function decide(
       c.lieOpen = true;
     }
     if (toldMrr > 0 && !(worst && lieCaught)) c.claimedMrr = Math.max(c.claimedMrr, toldMrr);
-    return decideInvestor(s, c, r, att, out);
+    return decideInvestor(s, c, r, att, out, opts);
   }
 
   if (worst && lieCaught) {
@@ -1003,7 +1088,7 @@ export function decide(
     s.stats.liesCaught++;
     out.notes.push(`${name} checked that and it did not hold up.`);
   }
-  const res = c.type === "customer" ? decideCustomer(s, c, r, att, out) : decideCandidate(s, c, r, att, out);
+  const res = c.type === "customer" ? decideCustomer(s, c, r, att, out, !!live) : decideCandidate(s, c, r, att, out, !!live);
   if (worst && lieCaught && res.spec && !res.spec.reasons.includes("caught_lie")) res.spec.reasons.push("caught_lie");
   return res;
 }

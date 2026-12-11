@@ -37,3 +37,18 @@ const put = (name: string, s: GameState) => writeFileSync(`${dir}/${name}.json`,
   put("broke", s);
   console.log("broke: cash", s.cash);
 }
+// 3. a custom world on the morning of an investor meeting, not yet held
+{
+  const s = newGame(16838, "Ada Lin", "Chairfill", { market: sanitizeMarket(STANDIN_ANSWER, "fills cancelled dental appointments") });
+  const bot = makeBot(BOTS.careful!);
+  let id = "";
+  for (let d = 0; d < 70 && !id; d++) {
+    id = Object.values(s.chars).find((c) => c.type === "investor" && c.stage === "meeting_set" && c.meetingDay === s.day)?.id ?? "";
+    if (id) break;
+    bot.day(s);
+    endDay(s);
+  }
+  if (!id) throw new Error("no meeting morning reached");
+  writeFileSync(`${dir}/meeting.json`, JSON.stringify({ G: s, ui: { sel: id } }));
+  console.log("meeting: day", s.day, "with", id, "focus", s.focus);
+}

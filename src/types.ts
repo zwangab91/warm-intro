@@ -91,7 +91,9 @@ export type Intent =
   | "can_decline_runway" | "can_deadline_warning" | "can_gone" | "can_ack" | "can_apply"
   // anyone
   | "inv_inbound"
-  | "any_annoyed" | "any_confused" | "any_offended" | "any_intro_yes" | "any_intro_no";
+  | "any_annoyed" | "any_confused" | "any_offended" | "any_intro_yes" | "any_intro_no"
+  // spoken, on a live call
+  | "any_call_hello" | "inv_meet_q" | "any_call_answer" | "any_call_ok";
 
 export type Reason =
   | "thesis_mismatch" | "traction_low" | "team_thin" | "trust_low" | "poor_fit" | "product_immature"
@@ -145,6 +147,22 @@ export interface Message {
   meta?: MessageMeta;
   unread?: boolean;
   pending?: boolean; // player email not yet processed
+  live?: boolean; // said on a call, not written
+}
+
+/** A call in progress. One at a time; it ends when either side hangs up or the day does. */
+export interface CallState {
+  charId: string;
+  said: number; // lines the player has spoken
+  meeting: boolean; // an investor meeting still being held: they ask, you answer, then they tell you where you stand
+  agenda: Topic[]; // what the investor wants to hear about, in order
+  asked: number; // agenda questions answered so far
+  bonus: number; // what the answers have earned, before the cap
+  waiting: ReplySpec[]; // decided by the rules, not yet spoken
+  goodwill: boolean; // goodwill is earned once per call, not once per line
+  last?: string | null; // what they last decided on this call, so that they do not say the same thing twice the same way
+  again?: number; // how many times in a row they have now reached that same decision
+  told?: string[]; // what they have already told you about their own position on this call
 }
 
 export type SimEvent =
@@ -313,6 +331,8 @@ export interface GameState {
   blocksBase: number;
   sold: number; // share of the company sold before day 1 (friends and family)
   round: Round | null;
+  call?: CallState | null; // absent in saves made before calls existed
+  calledToday?: string[]; // one call per person per day
   milestones: { day: number; key: string; text: string }[];
   searches: number; // how many times new people have been made: by the player looking, or by the world sending someone
   people: Person[]; // everyone in this world, stored so a save never depends on how people are generated

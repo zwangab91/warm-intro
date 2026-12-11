@@ -2,16 +2,16 @@
 // Given the same seed and the same readings, a run replays exactly.
 
 import { generateWorld, installWorld, kindOf, legacyPeople, ORDER, PROFILE_BY_ID, PROFILES, registerPeople, rollCharacters, setPeople } from "./characters.ts";
+import { asksAbout, deflection, isQuestion, volunteered } from "./discover.ts";
 import { marketOf, validMarket, type Market } from "./market.ts";
 import { BLOCKS_PER_DAY, feat, FEATURES, POLISH_PER_POINT } from "./product.ts";
-import { MAX_EMAIL_CHARS } from "./reader.ts";
+import { MAX_EMAIL_CHARS, scriptedRead, type ReadContext } from "./reader.ts";
 import { clamp, hashNoise } from "./rng.ts";
-import { type ReadContext } from "./reader.ts";
-import { canAskIntro, counterTermSheet, decide, lieAtClosing, meetingOutcome, openLie, openToIntro, pilotConvert } from "./rules.ts";
+import { canAskIntro, counterTermSheet, decide, lieAtClosing, meetingAgenda, meetingOutcome, openLie, openToIntro, pilotConvert, topicLabel } from "./rules.ts";
 import * as sel from "./selectors.ts";
 import type {
   Attachment, CandidateRole, CandidateState, Card, CharState, CustomerState, DayReport, EmailReading, Ending, FeatureId,
-  GameState, InvestorState, Message, ReplySpec, SimEvent, StartId,
+  GameState, InvestorState, Message, ReplySpec, SimEvent, StartId, Topic,
 } from "./types.ts";
 import { money, moneyShort, openingEmails, scriptedReply } from "./writer.ts";
 
@@ -56,6 +56,7 @@ export function newGame(seed: number, founder = "Jordan Avery", company = "", op
     },
     building: "polish", openRoles: [], inbound: 0,
     market, start: start.id, job: start.job, blocksBase: start.blocks, sold: start.sold, round: null, milestones: [],
+    call: null, calledToday: [],
     searches: 0, people: [],
     chars: {}, threads: {}, events: [], cards: {}, nextId: 0, journal: [],
     stats: { sent: 0, liesCaught: 0, injections: 0 },
@@ -140,7 +141,7 @@ function note(s: GameState, text: string): void {
 /** What a reader is told about the recipient. Public profile plus the question they are waiting on. */
 export function readContext(s: GameState, charId: string): ReadContext {
   const p = PROFILE_BY_ID[charId]!;
-  return { type: p.type, first: p.first, org: p.org, hooks: p.hooks, pending: s.chars[charId]!.pending };
+  return { type: p.type, first: p.first, org: p.org, hooks: p.hooks, pending: s.chars[charId]!.pending, live: s.call?.charId === charId };
 }
 
 export function findMessage(s: GameState, id: string): { charId: string; msg: Message } | null {
@@ -166,12 +167,22 @@ export function metricsSnapshot(s: GameState): Attachment {
 
 export type SendResult = { ok: true; messageId: string } | { ok: false; error: string };
 
-/** Put an email in the outbox. It costs one of the day's emails; what it leads to is decided in processEmail. */
-export function sendEmail(s: GameState, charId: string, body: string, attachment?: Attachment): SendResult {
+/**
+ * Put an email in the outbox. It costs one of the day's blocks; what it leads to is decided in processEmail.
+ * With live set, it is a line said on the call that is open with this person: no block, and they answer now.
+ */
+export function sendEmail(s: GameState, charId: string, body: string, attachment?: Attachment, live = false): SendResult {
   if (s.status !== "playing") return { ok: false, error: "This run is over." };
   const c = s.chars[charId];
   const p = PROFILE_BY_ID[charId];
   if (!c || !p) return { ok: false, error: "Unknown contact." };
+  if (live) {
+    if (!s.call || s.call.charId !== charId) return { ok: false, error: `You are not on a call with ${p.first}.` };
+    if (s.call.said >= CALL_LINES) return { ok: false, error: `${p.first} has to go.` };
+    if (s.call.waiting.length || s.threads[charId]!.some((m) => m.pending)) return { ok: false, error: `${p.first} is still answering.` };
+  } else if (s.call) {
+    endCall(s); // writing to someone hangs up whatever call was open
+  }
   let text = body.trim();
   if (!text && attachment) {
     // An attachment can go out with a one-line cover note. It reads as exactly that.
@@ -180,8 +191,8 @@ export function sendEmail(s: GameState, charId: string, body: string, attachment
       : attachment.kind === "metrics" ? "Here are our current numbers, attached."
       : `Would you be willing to introduce me to ${PROFILE_BY_ID[attachment.targetId]?.name ?? "them"}?`;
   }
-  if (!text) return { ok: false, error: "Write something first." };
-  if (s.focus <= 0) return { ok: false, error: "You have no time left today. End the day to get more." };
+  if (!text) return { ok: false, error: live ? "Say something first." : "Write something first." };
+  if (!live && s.focus <= 0) return { ok: false, error: "You have no time left today. End the day to get more." };
   if (c.type === "candidate" && c.stage === "hired") return { ok: false, error: `${p.first} already works with you.` };
 
   let att: Attachment | undefined;
@@ -207,16 +218,249 @@ export function sendEmail(s: GameState, charId: string, body: string, attachment
     }
   }
 
-  s.focus -= 1;
+  if (live) s.call!.said += 1;
+  else {
+    s.focus -= 1;
+    c.unanswered += 1;
+  }
   s.stats.sent += 1;
-  c.unanswered += 1;
   c.contacted = true;
   c.lastEmailDay = s.day;
   const msg: Message = {
     id: sel.newId(s, "m"), day: s.day, from: "player", body: text.slice(0, MAX_EMAIL_CHARS), attachment: att, pending: true,
   };
+  if (live) msg.live = true;
   s.threads[charId]!.push(msg);
   return { ok: true, messageId: msg.id };
+}
+
+// ---------------------------------------------------------------------------
+// Calls: the same people and the same rules, without the wait.
+//
+// Anyone who has written back can be called; investors take calls from founders they have met. A call
+// costs one block however long it runs. Each line is read and decided exactly as an email would be,
+// and the answer comes at once. An investor meeting can be held this way too: they ask, you answer,
+// and they tell you where you stand before you hang up.
+
+/** The most a founder gets to say before the other person has to go. */
+export const CALL_LINES = 6;
+
+export type CallCheck = { ok: true; meeting: boolean } | { ok: false; error: string };
+
+export function canCall(s: GameState, charId: string): CallCheck {
+  const no = (error: string): CallCheck => ({ ok: false, error });
+  if (s.status !== "playing") return no("This run is over.");
+  const c = s.chars[charId];
+  const p = PROFILE_BY_ID[charId];
+  if (!c || !p) return no("Unknown contact.");
+  if (s.call?.charId === charId) return no(`You are already talking to ${p.first}.`);
+  if (c.blocked) return no(`${p.first} is not taking your calls.`);
+  if (s.day < c.mutedUntil) return no(`${p.first} asked for space.`);
+  if ((s.calledToday ?? []).includes(charId)) return no(`You have already spoken to ${p.first} today.`);
+  let meeting = false;
+  if (c.type === "customer") {
+    if (c.stage === "cold") return no(`${p.first} has not answered you yet. Write first, or get an introduction.`);
+    if (c.stage === "declined" || c.stage === "lost") return no(`${p.first} has made a decision.`);
+  } else if (c.type === "candidate") {
+    if (c.stage === "cold") return no(`${p.first} has not answered you yet. Write first, or get an introduction.`);
+    if (c.stage === "hired") return no(`${p.first} works with you now.`);
+    if (c.stage !== "talking") return no(`${p.first} is no longer available.`);
+  } else {
+    meeting = c.stage === "meeting_set" && c.meetingDay === s.day;
+    const met = c.meetingDay > 0 && c.meetingDay <= s.day;
+    if (c.stage === "passed") return no(`${p.first} has passed.`);
+    if (c.stage === "met" || c.stage === "partner") return no(`${p.first} is deciding. The answer is on its way.`);
+    if (!meeting && !(c.stage === "engaged" ? met : ["diligence", "termsheet", "committed"].includes(c.stage))) {
+      return no("Investors take calls from founders they have met. Ask for a meeting by email first.");
+    }
+  }
+  if (!meeting && s.focus <= 0) return no("You have no time left today. End the day to get more.");
+  return { ok: true, meeting };
+}
+
+/** Say something on the call without anything being decided: used when a person speaks first. */
+function speak(s: GameState, c: CharState, spec: ReplySpec): Message | null {
+  return deliver(s, c, { ...spec, delay: 0 }, undefined, { day: s.day, delivered: [], notes: [], ended: false }, true);
+}
+
+export function startCall(s: GameState, charId: string): ActionResult {
+  const check = canCall(s, charId);
+  if (!check.ok) return check;
+  if (s.call) endCall(s); // one call at a time: starting another hangs up the first
+  const c = s.chars[charId]!;
+  const p = PROFILE_BY_ID[charId]!;
+  if (!check.meeting) s.focus -= 1; // a meeting took its block when the day began
+  s.calledToday = [...(s.calledToday ?? []), charId];
+  c.contacted = true;
+  c.lastEmailDay = s.day;
+  c.unanswered = 0;
+  s.call = { charId, said: 0, meeting: check.meeting, agenda: [], asked: 0, bonus: 0, waiting: [], goodwill: false };
+  if (check.meeting) {
+    const inv = c as InvestorState;
+    inv.stage = "met";
+    s.call.agenda = meetingAgenda(s, inv);
+    systemLine(s, charId, `You joined your meeting with ${p.first}.`);
+    const topic = s.call.agenda[0]!;
+    speak(s, c, { intent: "inv_meet_q", reasons: [], facts: { topic }, effects: [{ t: "pending", topic }], delay: 0 });
+    return { ok: true };
+  }
+  systemLine(s, charId, `You called ${p.first}.`);
+  const waiting = replyEventFor(s, charId);
+  if (waiting && !OPENERS.has(waiting.spec.intent)) {
+    // they were about to write to you: now they just tell you
+    s.events = s.events.filter((e) => e.id !== waiting.id);
+    c.pendingReplyId = null;
+    speak(s, c, waiting.spec);
+    closeIfOver(s);
+  } else {
+    speak(s, c, { intent: "any_call_hello", reasons: [], facts: {}, effects: [], delay: 0 });
+  }
+  return { ok: true };
+}
+
+/**
+ * Apply the rules to one line said on a call. Nothing is spoken yet: the decision waits in the call
+ * until callDeliver says it, so that a model can put it into the person's own spoken words first.
+ * Returns the decision as they would plainly say it, or null if they have nothing to say.
+ */
+export function callDecide(s: GameState, messageId: string, reading: EmailReading): { decision: string; intent: ReplySpec["intent"] } | null {
+  const found = findMessage(s, messageId);
+  const call = s.call;
+  if (!found || !found.msg.pending || !call || call.charId !== found.charId) return null;
+  const { charId, msg } = found;
+  const c = s.chars[charId]!;
+  const trust0 = c.trust;
+  msg.reading = reading;
+  msg.pending = false;
+  const out = decide(s, charId, reading, msg.attachment, {
+    live: { first: !call.goodwill, meeting: call.meeting ? call : undefined, question: isListening(s, charId, msg.body, msg.attachment, reading) },
+  });
+  call.goodwill = true;
+  msg.notes = out.notes;
+  msg.rapport = Math.round(c.trust - trust0);
+  for (const x of out.extra) schedule(s, charId, x, true); // what follows by itself later still takes its time
+  let spec = out.spec;
+  // someone on the line always says something, unless they have just hung up on you
+  if (!spec && !c.blocked) spec = { intent: "any_call_ok", reasons: [], facts: {}, effects: [], delay: 0 };
+  if (spec && !TALK.has(spec.intent)) {
+    // the same decision twice in one conversation is said briefly the second time, not recited again
+    const key = `${spec.intent}|${spec.reasons.join(",")}|${JSON.stringify(spec.facts)}`;
+    if (call.last === key && !isBinding(spec)) {
+      call.again = (call.again ?? 0) + 1;
+      const topic = typeof spec.facts.topic === "string" ? (spec.facts.topic as Topic) : null;
+      spec = { ...spec, facts: { ...spec.facts, again: call.again, ...(topic ? { about: topicLabel(topic) } : {}) } };
+    } else {
+      call.again = 0;
+    }
+    call.last = key;
+  }
+  call.waiting = spec ? [spec] : [];
+  return spec ? { decision: scriptedReply(s, charId, spec, false, true), intent: spec.intent } : null;
+}
+
+/** Spoken lines that are never a decision said for the second time. */
+const TALK = new Set<ReplySpec["intent"]>(["any_call_answer", "any_call_hello", "inv_meet_q"]);
+/** What someone says, without a model, rather than repeat their last sentence word for word. */
+const NO_MORE = ["I don't have more to add to that.", "Really, that is all I have on it."];
+
+/**
+ * Is this line a question about the other person's own position? Then it is answered and nothing is
+ * decided. A model's reading says what kind of line it was; without one, only questions that touch
+ * something the person has a position on count, because the pattern reader cannot tell an answer from a question.
+ */
+function isListening(s: GameState, charId: string, body: string, att: Attachment | undefined, r: EmailReading): boolean {
+  if (att || !isQuestion(body) || r.claims.length > 0) return false;
+  if (r.addressedToSystem || r.tone === "hostile") return false;
+  if (["intro", "meeting", "job"].includes(r.ask)) return false;
+  // "what would you need to see to invest?" asks about their position; "will you invest?" asks for a decision
+  if (asksAbout(s, charId, body)) return !(r.source === "claude" && r.ask === "answer");
+  if (r.ask === "investment") return false;
+  return r.source === "claude" && ["other", "update", "thanks"].includes(r.ask);
+}
+
+/** What has been said on the call that is open, oldest first. */
+export function callTurns(s: GameState): { who: "founder" | "them"; text: string }[] {
+  if (!s.call) return [];
+  const t = s.threads[s.call.charId]!;
+  let from = t.length;
+  while (from > 0 && t[from - 1]!.from !== "system") from--; // back to the line that says the call began
+  return t.slice(from).filter((m) => m.live && !m.pending).map((m) => ({ who: m.from === "player" ? "founder" as const : "them" as const, text: m.body }));
+}
+
+/** Say what was decided. Pass the model's wording, or nothing for the scripted line. Ends the call when it is over. */
+export function callDeliver(s: GameState, text?: string): Message | null {
+  const call = s.call;
+  if (!call) return null;
+  const c = s.chars[call.charId]!;
+  const p = PROFILE_BY_ID[call.charId]!;
+  const spec = call.waiting.shift();
+  let said: Message | null = null;
+  if (spec) {
+    const mine = [...s.threads[c.id]!].reverse().find((m) => m.from === "player" && m.live);
+    const told = mine ? volunteered(s, c.id, mine.body, call.told ?? []) : { text: "", facts: [] };
+    const scripted = scriptedReply(s, c.id, spec, false, true);
+    // answer what was asked first, then say what was decided
+    let line = text ?? [told.text || (spec.intent === "any_call_answer" ? deflection(c.type) : ""), scripted].filter(Boolean).join(" ");
+    if (!text) {
+      call.told = [...(call.told ?? []), ...told.facts];
+      const theirs = s.threads[c.id]!.filter((m) => m.live && m.from === "them").slice(-2).map((m) => m.body);
+      if (theirs.includes(line)) line = [NO_MORE.find((x) => !theirs.some((b) => b.startsWith(x))) ?? NO_MORE[0]!, spec.intent === "any_call_answer" ? scripted : ""].filter(Boolean).join(" ");
+    }
+    said = deliver(s, c, { ...spec, delay: 0 }, line, { day: s.day, delivered: [], notes: [], ended: false }, true);
+    if (said && said.meta) said.meta.rewritten = Boolean(text);
+  } else if (!c.blocked) {
+    systemLine(s, c.id, `${p.first} did not have anything to say to that.`);
+  }
+  closeIfOver(s);
+  return said;
+}
+
+/** Headless: say a line and hear the answer, with the pattern reader unless a reading is given. */
+export function callLine(s: GameState, charId: string, body: string, attachment?: Attachment, reading?: EmailReading): SendResult {
+  const res = sendEmail(s, charId, body, attachment, true);
+  if (!res.ok) return res;
+  const sent = s.threads[charId]!.find((m) => m.id === res.messageId)!;
+  callDecide(s, res.messageId, reading ?? scriptedRead(sent.body, readContext(s, charId)));
+  callDeliver(s);
+  return res;
+}
+
+function closeIfOver(s: GameState): void {
+  const call = s.call;
+  if (!call) return;
+  const c = s.chars[call.charId]!;
+  const p = PROFILE_BY_ID[call.charId]!;
+  const done =
+    c.blocked || s.day < c.mutedUntil ||
+    (c.type === "investor" && c.stage === "passed") ||
+    (c.type === "customer" && (c.stage === "declined" || c.stage === "lost")) ||
+    (c.type === "candidate" && c.stage !== "talking");
+  if (done) endCall(s, c.type === "candidate" && c.stage === "hired" ? `${p.first} said yes, and the call ended on a good note.` : `${p.first} ended the call.`);
+  else if (call.said >= CALL_LINES && !call.waiting.length) endCall(s, `${p.first} had to go. That was the call.`);
+}
+
+/** Hang up. A meeting cut short still gets its answer, later and a little cooler. */
+export function endCall(s: GameState, line?: string): void {
+  const call = s.call;
+  if (!call) return;
+  s.call = null;
+  const c = s.chars[call.charId]!;
+  for (const m of s.threads[call.charId]!) {
+    if (m.pending && m.live) {
+      m.pending = false; // said as the call ended; nobody heard it
+      m.notes = ["The call ended before this was heard."];
+    }
+  }
+  systemLine(s, call.charId, line ?? "You ended the call.");
+  if (call.meeting && c.type === "investor" && c.stage === "met" && !c.blocked) {
+    const left = call.agenda.length - call.asked;
+    if (left > 0) bump(c, -3 * left);
+    c.pendingReplyId = schedule(s, c.id, meetingOutcome(s, c, clamp(call.bonus - 0.02 * left, -0.1, 0.1)), true).id;
+  }
+}
+
+function bump(c: CharState, d: number): void {
+  c.trust = clamp(c.trust + d, 0, 100);
 }
 
 function isBinding(spec: ReplySpec): boolean {
@@ -289,7 +533,7 @@ export function processEmail(s: GameState, messageId: string, reading: EmailRead
 
 const OPENERS = new Set(["cus_inbound", "inv_inbound", "can_apply"]);
 
-function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | undefined, report: DayReport): Message | null {
+function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | undefined, report: DayReport, live = false): Message | null {
   if (c.blocked && spec.intent !== "any_offended") return null;
   if (OPENERS.has(spec.intent) && c.stage !== "cold") return null; // the conversation already started another way
   if (s.round && c.type === "investor" && c.stage !== "committed" && spec.effects.some((e) => e.t === "card" || e.t === "meeting")) {
@@ -300,9 +544,10 @@ function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | und
   }
   const p = PROFILE_BY_ID[c.id]!;
   const msg: Message = {
-    id: sel.newId(s, "m"), day: s.day, from: "them", body: "", unread: true,
+    id: sel.newId(s, "m"), day: s.day, from: "them", body: "", unread: !live,
     meta: { intent: spec.intent, reasons: spec.reasons, facts: spec.facts, rewritten: Boolean(text) },
   };
+  if (live) msg.live = true;
   for (const e of spec.effects) {
     switch (e.t) {
       case "stage":
@@ -414,7 +659,7 @@ function deliver(s: GameState, c: CharState, spec: ReplySpec, text: string | und
     }
   }
 
-  msg.body = text ?? scriptedReply(s, c.id, spec);
+  msg.body = text ?? scriptedReply(s, c.id, spec, false, live);
   s.threads[c.id]!.push(msg);
   c.unanswered = 0;
   report.delivered.push({ charId: c.id, messageId: msg.id });
@@ -454,13 +699,11 @@ function runEvent(s: GameState, ev: SimEvent, report: DayReport): void {
         systemLine(s, c.id, `The meeting with ${PROFILE_BY_ID[c.id]!.first} was called off: the round has closed.`);
         return;
       }
-      c.stage = "met";
+      // The meeting is today. It can be held live from the thread; left alone, it happens anyway when the day ends.
       s.meetingToday = true;
       const p = PROFILE_BY_ID[c.id]!;
-      systemLine(s, c.id, `You met ${p.first} for ${p.voiceId === "tessa" ? 20 : p.voiceId === "margo" ? 30 : 45} minutes.`);
-      report.notes.push(`You met ${p.first} today. That took one of your blocks.`);
-      const spec = meetingOutcome(s, c);
-      c.pendingReplyId = schedule(s, c.id, spec, true).id;
+      systemLine(s, c.id, `Your meeting with ${p.first} is today.`);
+      report.notes.push(`Your meeting with ${p.first} is today, and it took one of your blocks. Join it from ${p.first}'s thread to hold it live.`);
       return;
     }
     case "wire": {
@@ -578,7 +821,17 @@ export function endDay(s: GameState, readPending?: (charId: string, body: string
     report.ended = true;
     return report;
   }
+  if (s.call) endCall(s, "The day ended, and so did the call.");
   if (readPending) for (const { charId, msg } of pendingMessages(s)) processEmail(s, msg.id, readPending(charId, msg.body));
+  // A meeting nobody joined live still took place: the result comes by email, as it always did.
+  for (const c of sel.investors(s)) {
+    if (c.stage !== "meeting_set" || c.meetingDay !== s.day || c.blocked) continue;
+    const p = PROFILE_BY_ID[c.id]!;
+    c.stage = "met";
+    systemLine(s, c.id, `You met ${p.first} for ${p.voiceId === "tessa" ? 20 : p.voiceId === "margo" ? 30 : 45} minutes.`);
+    c.pendingReplyId = schedule(s, c.id, meetingOutcome(s, c), true).id;
+  }
+  s.calledToday = [];
 
   s.cash += (sel.mrr(s) - sel.burn(s)) / 30;
   build(s, buildPoints(s), report);
