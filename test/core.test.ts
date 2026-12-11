@@ -162,6 +162,20 @@ test("a run replays exactly from its seed, and resending cannot re-roll an answe
   assert.equal(outcomes.size, 1);
 });
 
+test("a question about what someone needs is not read as pushy; an order is", () => {
+  const ctx = readContext(newGame(5), "rosa");
+  const questions = [
+    "What would you need to see before you could rely on it?",
+    "What do you need to see first?",
+    "Do you have to run it past your accountant?",
+    "If you need to check with Luis first, that is fine.",
+    "Would you have to change your bookkeeper to use it?",
+  ];
+  const orders = ["You need to decide this week.", "You have to sign today.", "Honestly you need to move on this."];
+  for (const q of questions) assert.notEqual(scriptedRead(q, ctx).tone, "pushy", q);
+  for (const o of orders) assert.equal(scriptedRead(o, ctx).tone, "pushy", o);
+});
+
 test("nagging backfires", () => {
   const s = newGame(5);
   const t0 = s.chars.daniel!.trust;

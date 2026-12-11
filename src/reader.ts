@@ -170,7 +170,8 @@ const HOSTILE = /\b(idiots?|stupid|morons?|dumb|clowns?|losers?|pathetic|screw y
 
 const PUSHY: RegExp[] = [
   /\basap\b/i, /\burgent(?:ly)?\b/i, /\bimmediately\b/i, /\bright now\b/i, /\blast chance\b/i,
-  /\bfinal (?:notice|offer|warning|call)\b/i, /\byou (?:need|have) to\b/i, /\byou must\b/i, /\bdon['’]?t miss\b/i,
+  // "you need to" as an order, not as part of a question ("what would you need to see?")
+  /\bfinal (?:notice|offer|warning|call)\b/i, /(?<!\b(?:would|do|did|will|what|if|when|should|could)\s)\byou (?:need|have) to\b/i, /\byou must\b/i, /\bdon['’]?t miss\b/i,
   /\bact (?:now|fast)\b/i, /\bby (?:end of day|eod|tonight|tomorrow morning)\b/i, /\bi expect\b/i,
   /\bno[- ]brainer\b/i, /\bonce[- ]in[- ]a[- ]lifetime\b/i, /\b(?:closing|filling up) (?:fast|soon)\b/i,
   /\byou(?:'d| would) be (?:crazy|foolish|stupid)\b/i, /\bwhy haven['’]?t you\b/i, /\bstill waiting\b/i, /\banswer me\b/i,

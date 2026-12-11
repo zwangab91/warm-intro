@@ -105,6 +105,9 @@ pattern used on the `calls` branch.
   "You have to sign today." and "Honestly you need to move on this."
 - This only affects play without Claude (the page opened from disk, or a fallback after a failed
   call), but that is the mode a first outside tester may well see.
+- Fixed later the same day on the session branch (the `calls` pattern, with a regression test in
+  `test/core.test.ts`). `npm run sim` printed the same table before and after. `main` and the
+  published artifact still have the fault.
 
 ## 6. What a run costs in model calls
 

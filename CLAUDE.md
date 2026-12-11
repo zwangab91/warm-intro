@@ -22,7 +22,7 @@ Node 22.
 ```bash
 npm install
 npm run typecheck
-npm test                       # 18 tests: rules, red team, model layer
+npm test                       # 19 tests: rules, red team, model layer
 npm run build                  # writes dist/index.html
 npm run pagecheck              # python3 test/page_check.py: plays the built page in headless Chrome
 npm run e2e                    # python3 test/e2e_play.py: bots play three whole runs through the built page
