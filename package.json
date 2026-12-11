@@ -7,8 +7,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "sim": "node --import tsx test/sim.ts",
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "pagecheck": "python3 test/page_check.py",
+    "sim": "node --import tsx test/sim.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

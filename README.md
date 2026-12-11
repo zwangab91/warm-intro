@@ -5,6 +5,10 @@ investors, customers and job candidates and try to close a seed round before day
 
 This is step 1.1 of the build plan: the inbox, ten characters, one goal.
 
+**Continuing this project?** `HANDOFF.md` has the owner's goals, the history of the four versions
+built so far (three of them on other branches), code pointers and open questions. `CLAUDE.md` is the
+short version for Claude Code.
+
 Starting a new run sets the current one aside instead of deleting it: up to three earlier runs are
 kept (the longest ones, when there are more) and can be brought back from the New run form.
 
@@ -15,6 +19,7 @@ npm install
 npm test          # rules, red-team and model-layer tests
 npm run sim       # balance report: bot players over many seeds
 npm run build     # writes dist/index.html, one self-contained page
+npm run pagecheck # plays the built page in headless Chrome (needs Python Playwright and Chrome)
 ```
 
 `dist/index.html` opens straight from disk. Published as a Claude artifact it can also ask
