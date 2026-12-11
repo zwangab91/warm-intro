@@ -1,6 +1,6 @@
 # Business, tycoon and startup-founder simulation games (PC, web, mobile): market fact base as of 11 December 2026
 
-Method and limits, in brief. Every live figure below was pulled on 2026-12-11 unless another date is given, directly from primary endpoints: Steam store pages and the Steam store API (price, release date, review count), Steam's review histogram (share positive, all languages and purchase types), Steam community announcements (developers' own statements), Google Play listings, the Hacker News search API, developers' own sites, Wikipedia (tertiary; flagged where used) and the GameDiscoverCo newsletter. General web search was not available during this task (the shared search budget was already used up), so nothing here comes from a search engine; Reddit, BoardGameGeek, Gamalytic, PlayTracker and SteamDB could not be reached and are listed under Gaps. Labels used throughout: "Official" = stated by the developer or publisher; "VGI" = estimate by VG Insights (now Sensor Tower Video Game Insights); "SteamSpy" = estimate by SteamSpy; "GDCo" = estimate or reporting by GameDiscoverCo. Revenue estimates are gross Steam revenue before Valve's cut, refunds and tax.
+Method and limits, in brief. Every live figure below was pulled on 2026-12-11 unless another date is given, directly from primary endpoints: Steam store pages and the Steam store API (price, release date, review count), Steam's review histogram (share positive, all languages and purchase types), Steam community announcements (developers' own statements), Google Play listings, the Hacker News search API, developers' own sites, Wikipedia (tertiary; flagged where used) and the GameDiscoverCo newsletter. General web search was not available during this task (the shared search budget was already used up), so nothing here comes from a search engine; Reddit, BoardGameGeek, Gamalytic and PlayTracker could not be reached, and SteamDB, How To Market A Game and the games press were not consulted; all are listed under Gaps. Labels used throughout: "Official" = stated by the developer or publisher; "VGI" = estimate by VG Insights (now Sensor Tower Video Game Insights); "SteamSpy" = estimate by SteamSpy; "GDCo" = estimate or reporting by GameDiscoverCo. Revenue estimates are gross Steam revenue before Valve's cut, refunds and tax.
 
 ## 1. Which games let the player run a startup, a tech company or a business, and how did each sell and score?
 
@@ -33,7 +33,6 @@ The established set is small-team, PC-first, premium-priced ($9-26): Game Dev Ty
 | Venture Valley (1395330) | The Singleton Foundation (nonprofit) | Steam Early Access 13 Oct 2020; 1.0 on 24 Jan 2023 | Free | Windows, macOS, Android (iOS not checked); online PvP and co-op | 66 votes; 56.1% | 1,650; none | 50-100k; no playtime data | [Steam](https://store.steampowered.com/app/1395330/) · [histogram](https://store.steampowered.com/appreviewhistogram/1395330?l=english) · [VGI](https://app.sensortower.com/vgi/api/v1/game/1395330) · [SteamSpy](https://steamspy.com/api.php?request=appdetails&appid=1395330) |
 | Sim Companies (2253720) | Sim Companies s.r.o. | Steam 31 Aug 2023 (browser game first) | Free with in-app purchases | Web, Windows, macOS, Linux, Android; MMO | 1,229 votes; 77.5% | 34,740; none | 0-20k; 88.8 h / 86.4 h | [Steam](https://store.steampowered.com/app/2253720/) · [histogram](https://store.steampowered.com/appreviewhistogram/2253720?l=english) · [VGI](https://app.sensortower.com/vgi/api/v1/game/2253720) · [SteamSpy](https://steamspy.com/api.php?request=appdetails&appid=2253720) |
 | Startup Freak (722660) | PulPul Games | Steam 18 Oct 2019 | $11.99 | Windows | 45 votes; 64.4% | 1,940; $0.02M | 0-20k; no playtime data | [Steam](https://store.steampowered.com/app/722660/) · [histogram](https://store.steampowered.com/appreviewhistogram/722660?l=english) · [VGI](https://app.sensortower.com/vgi/api/v1/game/722660) |
-| The Entrepreneur (2523910) | MisterMaya | Steam 27 Aug 2023 | $9.99 | Windows | 343; 77.5% | 10,590; $0.08M | 0-20k; 0.5 h | [Steam](https://store.steampowered.com/app/2523910/) · [histogram](https://store.steampowered.com/appreviewhistogram/2523910?l=english) · [VGI](https://app.sensortower.com/vgi/api/v1/game/2523910) |
 | Wall Street Raider (3525620) | Ronin Software and Hackjack Games | Steam Early Access 14 May 2026 (remaster of a 1986 DOS game) | $29.99 | Windows | 255; 91.8% | 4,748; $0.10M; 29,533 wishlists | no data | [Steam](https://store.steampowered.com/app/3525620/) · [histogram](https://store.steampowered.com/appreviewhistogram/3525620?l=english) · [VGI](https://app.sensortower.com/vgi/api/v1/game/3525620) |
 | Tavern Keeper (436780), the Game Dev Tycoon studio's second game | Greenheart Games | Steam Early Access 3 Nov 2025 | $29.99 | Windows | 4,932; 94.1% | 170,334; $3.42M; 406,879 wishlists | 10.7 h / 7.6 h | [Steam](https://store.steampowered.com/app/436780/) · [histogram](https://store.steampowered.com/appreviewhistogram/436780?l=english) · [VGI](https://app.sensortower.com/vgi/api/v1/game/436780) · [SteamSpy](https://steamspy.com/api.php?request=appdetails&appid=436780) |
 
@@ -107,12 +106,12 @@ Inbox and sales-call formats:
 - From the two official Hovgaard totals, Startup Company's lifetime Steam sales are at most about 500,000 (1.1 million minus "more than 600,000"), which is more than double VGI's 186,960. Treat every third-party unit figure in this genre as good to within a factor of about two, in either direction.
 - Themed on startups, the games score worse than those themed on game studios: 80.4%, 56.1%, 64.4% and 56.1% (Startup Company, Startup Panic, Startup Freak, Venture Valley) against 94.9%, 93.3%, 92.8% and 90.3% (Game Dev Tycoon, Software Inc., Mad Games Tycoon 2, City Game Studio). The table does not show why; the reviews in question 2 do.
 - The revenue ceiling of the tech-company tycoon line is low next to shop simulators: the best lifetime gross estimate is $15.1M over 13 years (Game Dev Tycoon), then $8.3M (Big Ambitions), $4.2M and $3.7M; question 4 shows shop and crime sims at $26M-$116M within one to two years.
-- No paid startup or venture-capital game released in 2026 had passed about 8,000 estimated units by 11 December 2026 (Angel Investor Simulator 3,157; Venture Capital Tycoon 0; Cash is King 7,211; Wall Street Raider 4,748). The theme alone does not sell.
+- No paid startup, venture-capital or tech-company tycoon released in 2026 that has a VGI estimate had passed about 8,200 units by 11 December 2026 (Data Center Tycoon 8,156 on its second day; Cash is King 7,211; Wall Street Raider 4,748; Angel Investor Simulator 3,157; Venture Capital Tycoon 0). The theme alone does not sell.
 - The genre rewards longevity: Software Inc. has been in Early Access for 11.6 years with two people, City Game Studio is nine-plus years of solo work, and Game Dev Tycoon still adds over 1,200 reviews a year.
 - 2027 will be more crowded on exactly this shelf: Startup Company 2 (February 2027 target, a ten-plus-person studio with 1.1 million copies behind it), Serial Founder (undated), and at least six announced tech or startup tycoons.
 
 ### Gaps
-- Gamalytic, PlayTracker and SteamDB could not be read (API key required, page not found, or pages that need a browser), so the estimates above come from VGI, SteamSpy and GDCo only.
+- Gamalytic and PlayTracker could not be read (API key required, pages that need a browser, or page not found) and SteamDB was not consulted, so the estimates above come from VGI, SteamSpy and GDCo only.
 - No official sales totals were found for Game Dev Tycoon, Game Dev Story, Software Inc., Mad Games Tycoon 2, City Game Studio, Good Company, Startup Panic, Venture Valley or Sim Companies.
 - Team sizes were not found for Kairosoft, Eggcode, Algorocks, Chasing Carrots or Sim Companies s.r.o.
 - Capitalism Lab's sales and player numbers are not published on the pages read; The Founder's play counts and Kickstarter result were not retrieved; Sim Companies' site exposes no player count.
@@ -246,7 +245,7 @@ Language models at run time:
 ## 4. Which recent business-running sims with an open-ended structure broke out, and why?
 
 ### Takeaway
-The breakouts of 2024-2026 are $13-$20 games by one to ten people that sold from 0.4 to roughly 8 million copies: first-person shop and crime sims spread by free demos and streamers (Supermarket Simulator, TCG Card Shop Simulator, Schedule I), and, in late 2026, a single-player, menu-heavy shopkeeping game built on long replayable runs (Probably Stolen, officially 2 million in 44 days). "Open-ended" meant either a business with no end state and a long collection or expansion tail, or deep interlocking systems replayed from different starts; in every case it also meant years of updates.
+The breakouts of 2024-2026 are $13-$20 games by one to ten people that sold an estimated 0.4 to 8 million copies: first-person shop and crime sims spread by free demos and streamers (Supermarket Simulator, TCG Card Shop Simulator, Schedule I), and, in late 2026, a single-player, menu-heavy shopkeeping game built on long replayable runs (Probably Stolen, officially 2 million in 44 days). "Open-ended" meant either a business with no end state and a long collection or expansion tail, or deep interlocking systems replayed from different starts; in every case it also meant years of updates.
 
 ### Cited Findings
 Schedule I (TVGS; Steam app 3164500):
@@ -309,7 +308,7 @@ Market conditions:
 - The common launch path is the same in all cases with data: a free demo, prologue or playtest for one to three months, hundreds of creator pitches, 90,000 to 580,000 wishlists the day before launch, then a $13-$20 price. Traditional press did little for Big Ambitions by its own team's account.
 - Open-ended has taken two proven forms. One is a business without an end state plus a collection or expansion tail measured in thousands of items (TCG Card Shop Simulator, Supermarket Simulator, Schedule I). The other is a goal-bound run of 2-15 hours that is replayed from different starts through interlocking systems (Probably Stolen). The second form is much closer to a 90-day fundraising run.
 - Content exhaustion is the stated limit even for hits (Retro Rewind at 8.5 hours; Supermarket Simulator's revenue fell from $27M to $5M year on year and its recent reviews are 11 points below its lifetime score). Staying power came from updates over one to two years with players voting on what is next.
-- Team size is not the constraint: the 2024-2026 hits were built by one to five people, later growing to four to ten. Volume is: with 5,565 Steam releases in one month, being found is the hard part, and a wishlist count does not guarantee sales (Nivalis Nights).
+- Team size is not the constraint: the 2023-2026 hits were built by one to six people, later growing to four to ten. Volume is: with 5,565 Steam releases in one month, being found is the hard part, and a wishlist count does not guarantee sales (Nivalis Nights).
 - Price expectations are moving down: the 2026 breakouts launched at $13-$20 and the best-selling new games of November 2026 were under $10.
 
 ### Gaps
@@ -319,6 +318,7 @@ Market conditions:
 - Why Probably Stolen's lifetime score (86.1%) is so far below its last-30-days score (97.7%) was not established; the negative votes fall in its first two weeks.
 - Playtime estimates conflict: for Retro Rewind GDCo gave 8.5 h average at two weeks and SteamSpy gives 17.2 h in December 2026.
 - No 2026 breakout was found that is text-first or conversation-first; whether that is absence of demand or absence of supply cannot be told from these data.
+- How To Market A Game's genre studies and press coverage of these launches (PC Gamer, Rock Paper Shotgun, GamesIndustry.biz, Game Developer) were not consulted; the "how it spread" accounts rest on GameDiscoverCo, developers' own posts and Wikipedia.
 
 ## 5. Is there evidence of unmet demand for a realistic startup or fundraising game?
 
@@ -392,7 +392,7 @@ None with verifiable traction was found. The two game-like entries are unrelease
 ## Decision-relevant takeaways
 - No released game checked lets the player handle investors, customers or candidates in their own written words; all use menus, sliders, bids or fixed choices. Free composition read by a model under fixed rules is unoccupied as of 11 December 2026.
 - It will not stay that way: Serial Founder (undated, same model-rewords and rules-decide design, typed idea, readable term sheet, 3-4 hour runs, a daily web and Android companion) and Startup Company 2 (Early Access target February 2027, from a studio with 1.1 million copies sold) are both coming.
-- The paying market for startup-themed tycoons has been modest: at most about 500,000 lifetime for the best one (inferred from official totals), and under 8,000 estimated units for every paid 2026 entry. Shop and crime sims of the same years sold an estimated 0.4 to 8 million.
+- The paying market for startup-themed tycoons has been modest: at most about 500,000 lifetime for the best one (inferred from official totals), and no more than about 8,200 estimated units for any paid 2026 entry that has an estimate. Shop and crime sims of the same years sold an estimated 0.4 to 8 million.
 - Players' top complaints are the planned game's opening: interchangeable businesses, one optimal path, nobody to deal with, and a late game where nothing can go wrong. Outcomes must visibly depend on what the player wrote, or the same reviews will follow.
 - Realism sells as recognisable small truths and fails as workload; the Startup Company developer's first beta was called "real work" and a "spreadsheet simulator" for exactly that reason.
 - "Open-ended" has two proven shapes. An endless business with a huge collection or expansion tail is far from an inbox game. Long replayable runs from different starts through interlocking systems (Probably Stolen: 2-15 hours a run, single-player, menu-heavy, 2 million copies) is close to it.
@@ -402,7 +402,8 @@ None with verifiable traction was found. The two game-like entries are unrelease
 - Plan with ranges: third-party sales estimates here were off by up to a factor of two against official figures, in both directions.
 
 ## Could not verify
-- Any Gamalytic, PlayTracker or SteamDB figure (not reachable); all estimates here are VG Insights, SteamSpy or GameDiscoverCo.
+- Any Gamalytic, PlayTracker or SteamDB figure (not reachable or not consulted); all estimates here are VG Insights, SteamSpy or GameDiscoverCo.
+- Anything that needed a general web search: the shared search budget was already used up when this research tried to search, so games, threads or products that could only be found that way are absent.
 - Official lifetime sales for Schedule I, Supermarket Simulator, Game Dev Tycoon, Software Inc., Mad Games Tycoon 2, City Game Studio, Good Company and Startup Panic.
 - Reddit sentiment, Product Hunt launches, and board or card games about startups (sources blocked or not checked).
 - Serial Founder's release date, price, wishlists, and whether its conversations accept typed replies.
