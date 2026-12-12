@@ -20,6 +20,7 @@ npm test          # rules, red-team and model-layer tests
 npm run sim       # balance report: bot players over many seeds
 npm run build     # writes dist/index.html, one self-contained page
 npm run pagecheck # plays the built page in headless Chrome (needs Python Playwright and Chrome)
+npm run e2e       # bots play three whole runs through the built page, day 1 to the ending (same needs)
 ```
 
 `dist/index.html` opens straight from disk. Published as a Claude artifact it can also ask

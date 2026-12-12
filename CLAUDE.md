@@ -9,6 +9,12 @@ Claude artifact.
 history of four versions and why this one is the base, what the other branches contain, and the open
 questions.
 
+`reports/Warm Intro game plan.md` is a proposed plan for where the game goes next (11 December 2026):
+six stages, each with a page to play and a gate to pass, starting with an outside playtest. The owner
+has not approved it yet, so check with them before building from it. The research behind it is in
+`research_notes/Warm Intro game plan/`; `local_measurements.md` there holds bot measurements of the
+current build.
+
 ## Commands
 
 Node 22.
@@ -16,18 +22,19 @@ Node 22.
 ```bash
 npm install
 npm run typecheck
-npm test                       # 18 tests: rules, red team, model layer
+npm test                       # 19 tests: rules, red team, model layer
 npm run build                  # writes dist/index.html
 npm run pagecheck              # python3 test/page_check.py: plays the built page in headless Chrome
+npm run e2e                    # python3 test/e2e_play.py: bots play three whole runs through the built page
 npm run sim                    # bot balance report
 node --import tsx test/trace.ts careful 1000 full   # one bot's whole run, as text
 ```
 
-`npm run pagecheck` needs Python Playwright (`pip install playwright`) and a Chrome or Chromium
-binary (`CHROME=/path/to/chrome`, or `playwright install chromium`).
+`npm run pagecheck` and `npm run e2e` need Python Playwright (`pip install playwright`) and a Chrome
+or Chromium binary (`CHROME=/path/to/chrome`, or `playwright install chromium`).
 
-After any change to `src/` or `index.template.html`: typecheck, test, build, page check, and commit
-`dist/index.html` together with the source. It is tracked on purpose, because it is what gets
+After any change to `src/` or `index.template.html`: typecheck, test, build, page check, e2e, and
+commit `dist/index.html` together with the source. It is tracked on purpose, because it is what gets
 published.
 
 ## Where things are
@@ -44,7 +51,7 @@ published.
 | `src/types.ts` | All state as plain JSON, and the closed `EmailReading` type |
 | `src/app.ts` | The page: inbox, thread, compose, company panel, New run and earlier runs |
 | `index.template.html` | Markup and CSS; `build.mjs` inlines the bundle |
-| `test/` | `core.test.ts`, `llm.test.ts`, bots and `sim.ts`, `page_check.py` |
+| `test/` | `core.test.ts`, `llm.test.ts`, bots and `sim.ts`, `page_check.py`, `e2e_play.py` and its bot process `e2e_player.ts` |
 
 ## Rules that must keep holding
 
@@ -64,7 +71,9 @@ published.
    the current run aside (`setAside`).
 
 Rules 1 to 5 and 7 have tests in `test/core.test.ts` and `test/llm.test.ts`; rule 8 is covered by
-`test/page_check.py`. Add a test with any new rule.
+`test/page_check.py`. `test/e2e_play.py` checks rules 5 and 7 in the page itself: a whole run played
+through it, with and without a stand-in for Claude, matches the rules run without a page after every
+day. Add a test with any new rule.
 
 ## Working agreements
 
